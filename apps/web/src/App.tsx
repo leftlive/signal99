@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Header } from "./components/Header";
 import { PagerUnit, type PagerState, type Telegram } from "./components/PagerUnit";
 import { NoiseGraveyard, type DroppedSignal } from "./components/NoiseGraveyard";
@@ -6,6 +7,7 @@ import { DirectiveEditor } from "./components/DirectiveEditor";
 import { SimulatorPanel } from "./components/SimulatorPanel";
 import { SignalStream } from "./components/SignalStream";
 import * as audio from "./lib/audio";
+import * as pip from "./lib/pip";
 
 // Day 1 skeleton console: SSE status + raw signal stream + minimal Pager Unit.
 // Fine visuals, Web Audio beeps and Document PiP land Day 4–5 (spec 02).
@@ -53,6 +55,10 @@ export default function App() {
   const [soundOn, setSoundOn] = useState(true);
   const [hasGestured, setHasGestured] = useState(false);
   
+  // PiP state
+  const [pipWindow, setPipWindow] = useState<pip.PipWindow | null>(null);
+  const [pipSupported, setPipSupported] = useState(false);
+  
   // Timers for SNOOZE and backlight fade
   const snoozeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fadeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -65,6 +71,9 @@ export default function App() {
     const soundEnabled = stored !== null ? stored === "true" : true;
     setSoundOn(soundEnabled);
     audio.setMuted(!soundEnabled);
+    
+    // Feature-detect Document PiP support
+    setPipSupported(pip.isPipSupported());
   }, []);
 
   // Track first user gesture (click or keydown anywhere on page)
@@ -220,6 +229,229 @@ export default function App() {
     setElLightMode((prev) => (prev === "green" ? "amber" : "green"));
   }
 
+  // PiP open/close handlers
+  async function handlePopOut() {
+    if (pipWindow) {
+      // Close existing PiP window
+      pip.closePipWindow(pipWindow);
+      setPipWindow(null);
+      setPagerState("standby"); // Return to normal pager state
+      return;
+    }
+
+    // Open new PiP window
+    const newPipWindow = await pip.openPipWindow({ width: 360, height: 300 });
+    if (!newPipWindow) {
+      return; // PiP unsupported or denied
+    }
+
+    setPipWindow(newPipWindow);
+    setPagerState("in-pip"); // Switch main pager to mirrored state
+
+    // Set up inline styles in the PiP document so it's self-contained
+    setupPipStyles(newPipWindow);
+
+    // Listen for window close event
+    newPipWindow.addEventListener("pagehide", () => {
+      setPipWindow(null);
+      setPagerState("standby"); // Return to normal pager state
+    });
+  }
+
+  /**
+   * Inject design tokens and minimal styles into the PiP document
+   * so it doesn't depend on external CSS.
+   */
+  function setupPipStyles(pipDoc: pip.PipWindow) {
+    const style = pipDoc.document.createElement("style");
+    style.textContent = `
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+
+      body {
+        background-color: #0B0C0E;
+        color: #E6E8EC;
+        font-family: system-ui, -apple-system, sans-serif;
+        font-size: 16px;
+        padding: 0;
+        margin: 0;
+      }
+
+      /* Tailwind-like utilities for the PagerUnit inside PiP */
+      .pager-container {
+        display: flex;
+        flex-direction: column;
+        gap: 1rem;
+        border-radius: 0;
+        background-color: #14161A;
+        padding: 1.5rem;
+        border: 1px solid #22252A;
+        width: 360px;
+      }
+
+      .silkscreen {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+
+      .silkscreen-text {
+        font-family: "Courier New", "IBM Plex Mono", "JetBrains Mono", monospace;
+        font-size: 10px;
+        letter-spacing: 0.1em;
+        color: #6B7280;
+      }
+
+      .signal-led {
+        display: inline-block;
+        height: 0.5rem;
+        width: 0.5rem;
+        border-radius: 50%;
+        transition: all 0.3s ease;
+      }
+
+      .lcd-display {
+        position: relative;
+        overflow: hidden;
+        padding: 1rem;
+        font-family: "Courier New", "IBM Plex Mono", "JetBrains Mono", monospace;
+        font-size: 0.75rem;
+        line-height: 1.5;
+        min-height: 100px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+        word-wrap: break-word;
+        letter-spacing: 0.1em;
+        font-weight: 700;
+        transition: all 0.5s ease;
+      }
+
+      .lamp-and-switch {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.75rem;
+      }
+
+      .lamp-group {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+      }
+
+      .lamp-dot {
+        display: inline-block;
+        height: 0.75rem;
+        width: 0.75rem;
+        border-radius: 50%;
+        border: 1px solid #22252A;
+        transition: all 0.3s ease;
+      }
+
+      .lamp-label {
+        font-family: "Courier New", "IBM Plex Mono", "JetBrains Mono", monospace;
+        font-size: 9px;
+        letter-spacing: 0.05em;
+        color: #6B7280;
+      }
+
+      .el-light-btn {
+        border: 1px solid #22252A;
+        background-color: #0B0C0E;
+        padding: 0.25rem 0.5rem;
+        font-family: "Courier New", "IBM Plex Mono", "JetBrains Mono", monospace;
+        font-size: 9px;
+        letter-spacing: 0.05em;
+        color: #6B7280;
+        cursor: pointer;
+        transition: all 0.2s ease;
+      }
+
+      .el-light-btn:hover {
+        background-color: #1c1f24;
+      }
+
+      .el-light-btn:disabled {
+        cursor: not-allowed;
+        opacity: 0.5;
+        background-color: #0B0C0E;
+      }
+
+      .keys-row {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 0.5rem;
+      }
+
+      .key-btn {
+        border: 1px solid #22252A;
+        background-color: #0B0C0E;
+        padding: 0.5rem;
+        font-family: "Courier New", "IBM Plex Mono", "JetBrains Mono", monospace;
+        font-size: 0.75rem;
+        font-weight: 700;
+        letter-spacing: 0.05em;
+        transition: all 0.2s ease;
+        cursor: pointer;
+      }
+
+      .key-btn:hover:not(:disabled) {
+        background-color: #1c1f24;
+      }
+
+      .key-btn:active:not(:disabled) {
+        background-color: #232729;
+      }
+
+      .key-btn:disabled {
+        cursor: not-allowed;
+        opacity: 0.5;
+      }
+
+      .key-btn.enabled {
+        color: #E6E8EC;
+      }
+
+      .key-btn.disabled {
+        color: #6B7280;
+      }
+
+      .in-pip-indicator {
+        border: 1px solid #22252A;
+        background-color: #0B0C0E;
+        padding: 0.5rem;
+        text-align: center;
+        font-family: "Courier New", "IBM Plex Mono", "JetBrains Mono", monospace;
+        font-size: 10px;
+        letter-spacing: 0.05em;
+        color: #6B7280;
+      }
+
+      /* Design token values */
+      :root {
+        --bg: #0B0C0E;
+        --card: #14161A;
+        --text: #E6E8EC;
+        --muted: #6B7280;
+        --line: #22252A;
+        --dropped: #4B5563;
+        --alert-911: #EF4444;
+        --lcd-green-off: #1A2B1C;
+        --lcd-green-on: #84CC16;
+        --lcd-green-ink: #0F1A11;
+        --lcd-amber-off: #2B1F10;
+        --lcd-amber-on: #F59E0B;
+        --lcd-amber-ink: #1C1206;
+      }
+    `;
+    pipDoc.document.head.appendChild(style);
+  }
+
   // Keyboard shortcuts: A = ACK, S = SNOOZE, L = LOG
   // Disabled when focus is in a text field
   useEffect(() => {
@@ -254,8 +486,15 @@ export default function App() {
       if (fadeTimerRef.current) {
         clearTimeout(fadeTimerRef.current);
       }
+      if (pipWindow) {
+        try {
+          pipWindow.close();
+        } catch (err) {
+          // Already closed, ignore
+        }
+      }
     };
-  }, []);
+  }, [pipWindow]);
 
   async function sendTestSignal() {
     setSendState("sending…");
@@ -305,10 +544,8 @@ export default function App() {
         soundOn={soundOn}
         onToggleSound={handleSoundToggle}
         hasGestured={hasGestured}
-        onPopOut={() => {
-          // Task 9 will implement real PiP window; for now, this is a no-op
-          console.log("POP OUT clicked (Task 9 will implement PiP window)");
-        }}
+        pipSupported={pipSupported}
+        onPopOut={handlePopOut}
       />
 
       {/* 60/40 split */}
@@ -377,6 +614,34 @@ export default function App() {
           />
         </section>
       </main>
+
+      {/* PiP portal: render into the PiP document if window is open */}
+      {pipWindow && pipWindow.document.body
+        ? createPortal(
+            <div
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "center",
+                justifyContent: "center",
+                minHeight: "100vh",
+                backgroundColor: "#0B0C0E",
+                padding: "1rem",
+              }}
+            >
+              <PagerUnit
+                telegram={currentTelegram}
+                pagerState="ringing" // Always show the pager as ringing state in PiP
+                onAck={handleAck}
+                onSnooze={handleSnooze}
+                onLog={handleLog}
+                onElLightToggle={handleElLightToggle}
+                elLightMode={elLightMode}
+              />
+            </div>,
+            pipWindow.document.body,
+          )
+        : null}
     </div>
   );
 }

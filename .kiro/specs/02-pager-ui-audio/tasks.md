@@ -47,7 +47,7 @@
       per row, newest first (max 50); keep the Day 1 test sender as-is
       (inline send result, no reply path).
       — _REQ-40, REQ-41_
-- [ ] 9. Add the PiP pager window (`lib/pip.ts` + portal in `App.tsx`):
+- [x] 9. Add the PiP pager window (`lib/pip.ts` + portal in `App.tsx`):
       POP OUT opens a Document PiP window with a live copy of `PagerUnit`
       (same state, mirrored beeps/keys); main pager shows `IN PiP —
       MIRRORED` (dimmed, keys disabled) while open; close returns the pager

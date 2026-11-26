@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import React from "react";
 
 export interface HeaderProps {
   channelId: string;
@@ -8,6 +8,7 @@ export interface HeaderProps {
   soundOn: boolean;
   onToggleSound: () => void;
   hasGestured: boolean;
+  pipSupported: boolean;
   onPopOut?: () => void;
 }
 
@@ -28,15 +29,9 @@ export function Header({
   soundOn,
   onToggleSound,
   hasGestured,
+  pipSupported,
   onPopOut,
 }: HeaderProps) {
-  const [pipSupported, setPipSupported] = useState(false);
-
-  // Feature-detect Document PiP support
-  useEffect(() => {
-    setPipSupported("documentPictureInPicture" in window);
-  }, []);
-
   // SSE status dot color
   const dot =
     status === "open"
