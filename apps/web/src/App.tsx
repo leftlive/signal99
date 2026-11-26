@@ -3,6 +3,7 @@ import { Header } from "./components/Header";
 import { PagerUnit, type PagerState, type Telegram } from "./components/PagerUnit";
 import { NoiseGraveyard, type DroppedSignal } from "./components/NoiseGraveyard";
 import { DirectiveEditor } from "./components/DirectiveEditor";
+import { SimulatorPanel } from "./components/SimulatorPanel";
 import * as audio from "./lib/audio";
 
 // Day 1 skeleton console: SSE status + raw signal stream + minimal Pager Unit.
@@ -321,6 +322,8 @@ export default function App() {
             directive={directive}
             onSave={handleSaveDirective}
           />
+
+          <SimulatorPanel channelId={CHANNEL_ID} />
 
           <h3 className="mb-1 text-xs font-bold tracking-widest text-[#6B7280]">
             TEST SIGNAL SENDER

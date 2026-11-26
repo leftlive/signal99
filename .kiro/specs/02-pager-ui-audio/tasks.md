@@ -38,7 +38,7 @@
       textarea prefilled from SSE `init`, SAVE → `POST /api/rules`,
       inline saved/failed state under the editor.
       — _REQ-38_
-- [ ] 7. Build the Chaos Simulator panel (`components/SimulatorPanel.tsx`):
+- [x] 7. Build the Chaos Simulator panel (`components/SimulatorPanel.tsx`):
       `RUN CHAOS — 18 SECONDS · 15–20 SIGNALS` button → `POST /api/simulate`,
       in-flight progress state, 2-runs/min note, 429 as inline text.
       — _REQ-39_

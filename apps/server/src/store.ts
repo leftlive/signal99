@@ -31,6 +31,8 @@ export type ChannelState = {
   clients: Set<(event: Record<string, unknown>) => Promise<void>>;
   createdAt: number;
   lastActiveAt: number;
+  /** Timestamps of simulator runs for 2-runs/min rate limit */
+  simulatorRuns: number[];
 };
 
 export const channels = new Map<string, ChannelState>();
@@ -46,6 +48,7 @@ export function getOrCreateChannel(channelId: string): ChannelState {
       clients: new Set(),
       createdAt: Date.now(),
       lastActiveAt: Date.now(),
+      simulatorRuns: [],
     };
     channels.set(channelId, ch);
   }
@@ -86,6 +89,24 @@ export function gcSweep(): number {
     }
   }
   return dropped;
+}
+
+/** Check simulator rate limit: 2 runs per minute per channel. */
+export function checkSimulatorRateLimit(ch: ChannelState): { allowed: boolean; retryAfterSec: number } {
+  const now = Date.now();
+  const oneMinuteAgo = now - 60_000;
+  
+  // Keep only runs within the last minute
+  ch.simulatorRuns = ch.simulatorRuns.filter((t) => t > oneMinuteAgo);
+  
+  if (ch.simulatorRuns.length >= 2) {
+    const oldest = ch.simulatorRuns[0]!;
+    const retryAfterSec = Math.ceil((oldest + 60_000 - now) / 1000);
+    return { allowed: false, retryAfterSec };
+  }
+  
+  ch.simulatorRuns.push(now);
+  return { allowed: true, retryAfterSec: 0 };
 }
 
 export function startGcSweep(): NodeJS.Timeout {
