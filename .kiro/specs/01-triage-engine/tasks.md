@@ -31,13 +31,13 @@
       (malformed → fallback) — _REQ-08, REQ-09, REQ-10_
 - [x] Implement the local keyword + weighted-rules fallback engine
       (911/404/200 sets, tie-break by urgency) — _REQ-15, REQ-16_
-- [ ] Surface fallback mode in health + SSE `init` + console
+- [x] Surface fallback mode in health + SSE `init` + console
       `LOCAL FALLBACK` indicator — _REQ-17, REQ-20_
-- [ ] Implement per-IP rate limit: 30 signals/min, HTTP 429 JSON body — _REQ-18_
-- [ ] Implement channel GC sweep (6 h idle, every 10 min) — _REQ-04_
-- [ ] Replace the Day 1 triage stub with the real pipeline (LLM → validate
+- [x] Implement per-IP rate limit: 30 signals/min, HTTP 429 JSON body — _REQ-18_
+- [x] Implement channel GC sweep (6 h idle, every 10 min) — _REQ-04_
+- [x] Replace the Day 1 triage stub with the real pipeline (LLM → validate
       → sanitize → broadcast) — _REQ-06, REQ-08, REQ-11_
-- [ ] Write the 15-case triage eval script (fatal alerts: zero misses;
+- [x] Write the 15-case triage eval script (fatal alerts: zero misses;
       noise interception > 85%) + hook it to prompt/rule saves — _REQ-08, REQ-15_
 - [ ] End-to-end test: webhook → triage → SSE → console Noise Graveyard
       shows DROP/PASS with one-line reasons — _REQ-06, REQ-08_
