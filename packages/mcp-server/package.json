@@ -1,1 +1,19 @@
-{"description":"signal99-mcp — MCP server exposing the page_user tool so Kiro can page the operator. Stub on Day 1; implemented Day 6 (see .kiro/specs/03-mcp-webhook-bridge/ when written).","name":"signal99-mcp","private":true,"version":"0.1.0"}
+{
+  "name": "signal99-mcp",
+  "description": "signal99-mcp — MCP server exposing the page_user tool so Kiro can page the operator. Stub on Day 1; implemented Day 6 (see .kiro/specs/03-mcp-webhook-bridge/ when written).",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.3.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0",
+    "vitest": "^5.1.2"
+  },
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit"
+  }
+}

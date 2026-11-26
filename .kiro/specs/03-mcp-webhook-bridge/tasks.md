@@ -7,7 +7,7 @@
 
 ## Tasks
 
-- [ ] 1. Scaffold the MCP server package (`packages/mcp-server`): add the
+- [x] 1. Scaffold the MCP server package (`packages/mcp-server`): add the
       MCP TypeScript SDK dependency, `tsconfig.json` (strict, outDir `dist`),
       `src/index.ts` stdio bootstrap that registers one tool and logs to
       stderr only. `npm run build` produces `dist/index.js`; `node
