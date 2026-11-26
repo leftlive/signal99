@@ -129,7 +129,7 @@ export default function App() {
             SWITCHBOARD — RAW SIGNAL STREAM
           </h2>
           <p className="mb-4 font-mono text-xs text-[#6B7280]">
-            Day 1: un-triaged passthrough (triage: pending-stub). LLM lands Day 2–3.
+            Day 2–3: live triage — PASS/DROP + urgency code + one-line reason per signal.
           </p>
 
           <div className="mb-4 flex gap-2">

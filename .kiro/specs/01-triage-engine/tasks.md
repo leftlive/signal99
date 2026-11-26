@@ -39,5 +39,5 @@
       → sanitize → broadcast) — _REQ-06, REQ-08, REQ-11_
 - [x] Write the 15-case triage eval script (fatal alerts: zero misses;
       noise interception > 85%) + hook it to prompt/rule saves — _REQ-08, REQ-15_
-- [ ] End-to-end test: webhook → triage → SSE → console Noise Graveyard
+- [x] End-to-end test: webhook → triage → SSE → console Noise Graveyard
       shows DROP/PASS with one-line reasons — _REQ-06, REQ-08_
