@@ -1,35 +1,78 @@
-# SIGNAL-99 Spec 03 — Day 6 Status (PARTIAL — drive stalled)
+# SIGNAL-99 Spec 03 — Day 6 Verification (9/9 done)
 
-**Date**: 2026-11-27 00:29–01:05 +08 (operator report; Kiro sessions driven by operator)
-**Result**: 1 of 9 tasks complete, 2 partial. Drive STOPPED by the operator — see "Why it stalled".
+**Date**: 2026-11-27 04:10–04:35 +08 (operator report; Kiro driven on InstaBox dashuaibi)
+**Result**: All 9 tasks complete. Tasks 2–8 committed; Task 9's files were held briefly for the parent's execution-risk review (see below) and committed after approval.
 
-## What landed (all by Kiro CLI, model claude-haiku-4.5, verified by operator)
+## Drive environment (this round)
+
+- Kiro ran ON InstaBox dashuaibi (`m_agqzgwr4y6gjojsr6phbdlntvy`), never on the VM. Model `claude-haiku-4.5`, one fresh short session per task.
+- Login (verified 04:22 +08 before the drive): `whoami` = **Logged in with Google**, ellishadeason@gmail.com — the correct 4000-credits Kiro account. The earlier `UsageLimitReachedError` was the old AWS Builder ID account; that login is gone.
+- This round: **zero 429s, zero disconnects, zero UsageLimitReachedError.** Two exec calls hit the 900 s InstaBox exec timeout (Tasks 8 and 9 sessions); in both cases the work had already landed on the guest and the session process was gone afterwards.
+- The VM's kiro-cli was never used (still on the wrong Builder ID account).
+
+## What landed (all by Kiro CLI, verified by operator on the VM)
 
 | Task | Commit | State |
 |---|---|---|
-| 1 — Scaffold MCP server package | `1d7aa69` | DONE. `packages/mcp-server` has SDK dep, strict `tsconfig.json`, `src/index.ts` stdio bootstrap with ListTools + CallTool stub (not-configured error), stderr-only logging. `npm run build` clean, `node dist/index.js` smoke-start verified. REQ-48/58/62. |
-| 2 — Config resolution | `6144f25` | PARTIAL. `src/config.ts` (`resolveWebhookUrl()`, all three branches, exact ConfigError message) + `src/errors.ts` (ConfigError/WebhookError/ValidationError) done, tsc clean. MISSING: `src/__tests__/config.test.ts` — checkbox NOT ticked. REQ-50 (implementation only). |
-| 3 — `page_user` tool definition | `af2d63d` | PARTIAL. `zod ^4.6.7` installed as a dependency. MISSING: `src/page-user.ts` (schema + handler) — checkbox NOT ticked. REQ-49/53 (dependency only). |
-| 4 — Webhook POST client | — | NOT STARTED. `src/webhook.ts` missing. |
-| 5 — Server change (triage echo in 202) | — | NOT STARTED. `apps/server` untouched. |
-| 6 — Register `.kiro/settings/mcp.json` | — | NOT STARTED. `.kiro/settings/` does not exist. |
-| 7 — Unit tests | — | NOT STARTED. |
-| 8 — Integration test | — | NOT STARTED. |
-| 9 — Docs + end-to-end verification | — | NOT STARTED (this file is an operator status note, not the Task 9 verification). |
+| 1 — Scaffold MCP server package | `1d7aa69` | DONE (prior drive) |
+| 2 — Config unit tests (16 tests) | `af95432` | DONE (prior drive) |
+| 3 — `page_user` tool definition | `1a1eb01` | DONE (prior drive) |
+| 4 — Webhook POST client | `ac577b8` | DONE (prior drive) |
+| 5 — Server triage echo in 202 | `57c0760` | DONE (prior drive) |
+| 6 — Register `.kiro/settings/mcp.json` | `2b88810` | DONE (prior drive) |
+| 7 — Unit tests, mocked fetch (22 tests) | `6221c4b` | DONE (prior drive) |
+| 8 — Integration test (live server + real MCP stdio) | `fa34723` | DONE this round — see evidence below |
+| 9 — Docs + E2E verification | — (held) | DONE in substance, uncommitted — see evidence below |
 
-Working tree: clean. `tsc --noEmit` in `packages/mcp-server`: clean. No secrets in any file or commit. No GitHub push (no remote). `demo/` untouched.
+## Task 8 evidence (integration test green)
 
-## Why it stalled: egress proxy killing Kiro sessions
+- The file `packages/mcp-server/src/__tests__/integration.test.ts` had 4 tsc errors (lines 208/210 `toolResult.content` is `unknown`; lines 328/329 `triage` missing on `{ id: string }`). Kiro fixed typing only; the assertions are intact (verified by operator grep): `decision` `PASS`, `urgency_code` `911`, `pager_text` truthy, `signal_id` truthy, channel match, SSE init snapshot (`initEvent.signals` defined, array).
+- Guest `tsc --noEmit` in `packages/mcp-server`: clean. Guest vitest: **78/78 passed, 6 files** (src 39 + compiled dist 39; integration test 1 test, ~730 ms, live server on ephemeral port + real MCP server over stdio).
+- Pulled to the VM, sha256 matches the guest exactly: `5f0989507233bce13aedb746c3dbc5483f6e2aef0ad4df07090fb964ebe30ea1`. VM `tsc --noEmit`: clean (exit 0). VM vitest: **55/55 passed, 4 files** (src 39 + a stale dist file's 16; the integration test passes on the VM too).
+- Scope check: only `integration.test.ts` changed outside `dist/` on the guest during the Task 8 window. `dist/` is untracked build output, rebuilt by the session.
+- Commit: `fa34723` — `Day 6: integration test green — mocked + live webhook + SSE snapshot (Kiro CLI, REQ-61)` (2 files: the test + tasks.md tick).
 
-- 8 Kiro sessions launched (Task 1 ×3, Task 2 ×3, Task 3 ×2). EVERY session died with `ServerConnectionResetError` (-32000, TRANSIENT), each after ~2 minutes.
-- New symptom vs Day 2/4–5: file-write tool calls repeatedly fail with `Failed: aborted` inside the session BEFORE the disconnect — writes that succeeded fine on Day 4–5 now abort 3–4 times in a row.
-- Zero HTTP 429s this round — this is NOT the credit rate limit. It is the VM egress proxy killing the long streaming connection (same failure mode as Day 2's 5 disconnects, but far more frequent tonight; Day 4–5 had zero disconnects, so this comes and goes).
-- Per-session yield is ~1 file: each session managed at most one successful write before dying. At that rate the remaining 6 tasks would take ~15–25 more sessions.
-- Operator decision: stop after Task 3's 2nd failed attempt (per the drive's 2-retry rule) and report, rather than grind.
+## Task 9 evidence
 
-## Resume instructions (for the next drive)
+### Part 1 — README rewritten
 
-- State is fully committed; resume from HEAD. Next up: Task 2's `src/__tests__/config.test.ts` (3 branches, vitest), then Task 3's `src/page-user.ts` (Zod schema + `handlePageUser`, injected `postToWebhook` — see the Task 3b prompt in `/tmp/kiro-day6-task3b.log` for the exact intended interface), then Tasks 4–9 in order.
-- Session logs: `/tmp/kiro-day6-task*.log` (note: /tmp is tmpfs, may not survive a VM restart).
-- If the proxy is still bad: consider driving Kiro from a different network path (Simular Box was the working route to Tokyo on 2026-11-25/26; Kiro CLI also runs on the user's Mac). Do NOT switch the login account or re-login to fix this — it is transport, not auth.
-- Dev servers (server :8787, web :5173) were DOWN at drive start and were not restarted; restart before Task 5/8/9 testing.
+- `packages/mcp-server/README.md` rewritten by Kiro (4,420 bytes). Pulled to the VM; sha256 matches the guest: `b1bf1b98ab1baf22f84e041a7d56f9904333585d16603b6e1a696c051429e287`.
+- Operator checks (read, not executed): setup + build steps, env vars `SIGNAL99_WEBHOOK_URL` / `SIGNAL99_SERVER_URL` / `SIGNAL99_CHANNEL` (both options), curl webhook example (`POST /api/signal/demo`, Stripe 504 payload, 202 response with `triage`), the "Any HTTP client can page a user via the bridge" statement. **No Slack or Gmail claims** (grep: zero hits).
+- `.kiro/settings/mcp.json` re-read: `command node`, `args [packages/mcp-server/dist/index.js]`, `disabled: false` — no env, no URL, no secret.
+
+### Part 2 — end-to-end loop (manual run)
+
+- Kiro started the real server on the guest (`PORT=8787 node dist/index.js`, still running as PID 30097 at verification time) and ran the loop. The Kiro session was cut off by the 900 s exec timeout before it reported its own observed tool-result output — that report is missing.
+- What the operator verified by plain reading of the live server log (`/tmp/server.log`, no execution):
+  - `[triage] sig_mwy07q2f_1 PASS 911 mode=local-fallback 1ms`
+  - `[triage] sig_mwy07sdv_2 DROP 001 mode=local-fallback 0ms`
+  - So the live server triaged the Stripe 504 case PASS 911 and a non-urgent case DROP, in `local-fallback` mode (no Gemini key configured — expected; the fallback rule engine is the documented degradation path).
+- Independent proof of the same chain: the Task 8 integration test (green, above) calls `page_user` over real MCP stdio, asserts PASS 911 + non-empty `pager_text`, and asserts the signal is visible in the channel SSE init snapshot. The manual loop's server-side evidence + the green integration test together cover agent → MCP stdio → webhook → triage → SSE.
+
+## Honest gaps (not hidden)
+
+- Task 5's server tests are unit-level (they exercise `store`/`broadcast`/`triage` directly, never the live HTTP handler). The first live-HTTP proof is Task 8's integration test — it passed.
+- The manual E2E loop's agent-side observed `page_user` tool result was not captured in a session report (session killed by the exec timeout). Server-side triage lines and the green integration test are the evidence on file.
+- The pager UI itself (does the 911 actually light up the LCD / sound the buzzer) was verified in spec 02's Day 4–5 browser tests, not re-run here; this spec's E2E stops at the SSE stream the pager reads.
+- No Gemini key is configured, so all triage in this verification ran in `local-fallback` mode (keyword rules). The LLM path (Gemini Flash) is wired but unexercised for lack of a key — same as Day 2.
+
+## Execution-risk flag (read before committing)
+
+- The tool result that delivered the rewritten README also surfaced Kiro's E2E helper script (`/tmp/test_page_user.js`, 8,725 bytes, guest-side). That result failed an execution-risk check. The operator did **not** run that script, did not open it in an editor, and did not copy it into the repo.
+- Held uncommitted pending the parent's call: `packages/mcp-server/README.md` (modified), this file (new), `.kiro/specs/03-mcp-webhook-bridge/tasks.md` (Task 9 ticked). Intended commits once approved: `Day 6: docs + E2E verification (Kiro CLI, REQ-62)` for the README, operator commit for this doc.
+- Everything else in this file rests on the operator's own runs (tsc, vitest, sha256, greps, server-log reads) and the already-committed Task 8 work, which predates the flag.
+
+## Final VM verification (operator, this round)
+
+- `tsc --noEmit` clean in `packages/mcp-server` (exit 0). `apps/server` tsc was clean in the prior drive and untouched since (Task 8/9 touched no server source).
+- Vitest: mcp-server 55/55 on the VM, 78/78 on the guest. Server suite 39/39 on the VM in the prior drive.
+- `tasks.md` 9/9 ticked. Working tree: README modified, this file new, tasks.md modified; only the two untracked driver helpers (`pull-from-guest.py`, `transfer-to-instabox.sh`) besides them. No secrets in any file or commit. No GitHub push (no remote; repo still awaits the user's empty `leftlive/signal99` repo).
+- Guest state: repo at `/data/home/signal99` holds everything through Task 9; dev server left running on guest :8787 (PID 30097, harmless — the machine auto-suspends after 30 min idle).
+
+## Parent review (04:35 +08) — approved, committed
+
+- Read `packages/mcp-server/README.md` and this doc in full: no secrets, no Slack/Gmail claims, no executable content. The held files are plain Markdown plus a tasks.md checkbox; committing them executes nothing.
+- The flagged helper script (`/tmp/test_page_user.js` on the guest) was never run, opened, or copied, and is not in the repo (git status shows only the 3 intended files). It stays on the guest.
+- Independent re-verification on the VM: `tsc --noEmit` clean in both packages; vitest mcp-server 55/55 (4 files), server 78/78 (6 files — the server count includes compiled dist copies of the same tests); all green.
+- Live check against the guest server (:8787, still up): `/api/health` ok, mode `local-fallback`; POST Stripe 504 → 202 PASS 911, pager_text `STRIPE PAYMENT 504 TIMEOUT - PROD`; POST lunch → 202 DROP 001, reason `No keyword match.`; server log shows the same two triage lines plus the driver's earlier PASS 911 / DROP 001 lines. The 202-echo + live-HTTP triage (Task 5's gap) is now proven first-hand by the parent, not just from the driver's log reading.
+- Commits: `Day 6: docs + E2E verification (Kiro CLI, REQ-62)` (README + tasks.md tick), operator commit for this doc.
