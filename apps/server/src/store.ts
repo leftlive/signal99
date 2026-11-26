@@ -1,6 +1,8 @@
 // In-memory channel store (Day 1).
 // Zero external database by design — see .kiro/steering/architecture-guards.md
 
+import type { TriageOutcome } from "./triage.js";
+
 export const DEFAULT_DIRECTIVE =
   "Page only: production outages, payment failures, security incidents, " +
   "or blocked tasks waiting on a human decision. Drop everything else: " +
@@ -10,14 +12,6 @@ export const MAX_SIGNALS_PER_CHANNEL = 50;
 export const CHANNEL_IDLE_GC_MS = 6 * 60 * 60 * 1000; // 6 hours
 export const GC_SWEEP_MS = 10 * 60 * 1000; // every 10 minutes
 
-export type TriageStub = {
-  decision: "PASS";
-  urgency_code: "001";
-  pager_text: string;
-  reason: string;
-  triage: "pending-stub";
-};
-
 export type SignalRecord = {
   id: string;
   channelId: string;
@@ -25,8 +19,7 @@ export type SignalRecord = {
   sender: string | null;
   content: string;
   receivedAt: string;
-  /** Day 1: raw broadcast, no LLM yet. Day 2–3 replaced by the real triage result. */
-  triage: TriageStub;
+  triage: TriageOutcome;
 };
 
 export type ChannelState = {

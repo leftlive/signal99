@@ -13,30 +13,52 @@ import { streamSSE } from "hono/streaming";
 import {
   broadcast,
   channels,
-  DEFAULT_DIRECTIVE,
   getOrCreateChannel,
   startGcSweep,
   storeSignal,
   touchChannel,
   type SignalRecord,
 } from "./store.js";
+import { getLlmApiKey, triage, applyHardSanitizer, type TriageOutcome } from "./triage.js";
 
 const VERSION = "0.1.0";
 const PORT = Number(process.env.PORT ?? 8787);
-// Day 1: no LLM key is configured, so the run mode is local-fallback by definition.
-const MODE = "local-fallback" as const;
+
+/** Global run mode: "llm" when GEMINI_API_KEY is set, else "local-fallback". */
+function getMode(): "llm" | "local-fallback" {
+  return getLlmApiKey() ? "llm" : "local-fallback";
+}
 
 const startedAt = Date.now();
 let signalCounter = 0;
+
+// ---- Per-IP rate limiter (REQ-18): 30 signals/minute sliding window --------
+const ipWindows = new Map<string, number[]>();
+const RATE_LIMIT = 30;
+const RATE_WINDOW_MS = 60_000;
+
+function checkRateLimit(ip: string): { allowed: boolean; retryAfterSec: number } {
+  const now = Date.now();
+  const window = (ipWindows.get(ip) ?? []).filter((t) => now - t < RATE_WINDOW_MS);
+  if (window.length >= RATE_LIMIT) {
+    const oldest = window[0]!;
+    const retryAfterSec = Math.ceil((oldest + RATE_WINDOW_MS - now) / 1000);
+    return { allowed: false, retryAfterSec };
+  }
+  window.push(now);
+  ipWindows.set(ip, window);
+  return { allowed: true, retryAfterSec: 0 };
+}
 
 const app = new Hono();
 app.use("/api/*", cors());
 
 // ---------------------------------------------------------------- health
 app.get("/api/health", (c) => {
+  const mode = getMode();
   return c.json({
     status: "ok",
-    mode: MODE,
+    mode,
     uptimeSec: Math.floor((Date.now() - startedAt) / 1000),
     channels: channels.size,
     version: VERSION,
@@ -63,7 +85,7 @@ app.get("/api/stream/:channelId", (c) => {
       channelId,
       rules: { directive: ch.directive, active: ch.active },
       signals: ch.signals,
-      mode: MODE,
+      mode: getMode(),
     });
 
     // heartbeat every 15 s so proxies don't close idle streams
@@ -87,6 +109,11 @@ app.get("/api/stream/:channelId", (c) => {
 // ---------------------------------------------------------------- signal ingest
 app.post("/api/signal/:channelId", async (c) => {
   const channelId = c.req.param("channelId");
+  const ip = c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ?? "127.0.0.1";
+  const rl = checkRateLimit(ip);
+  if (!rl.allowed) {
+    return c.json({ error: "rate_limited", retryAfterSec: rl.retryAfterSec }, 429);
+  }
   let body: unknown;
   try {
     body = await c.req.json();
@@ -106,26 +133,26 @@ app.post("/api/signal/:channelId", async (c) => {
 
   const ch = getOrCreateChannel(channelId);
   signalCounter += 1;
+  const sigId = `sig_${Date.now().toString(36)}_${signalCounter}`;
+
+  // Real triage pipeline: LLM → Zod validate → hard sanitizer (REQ-06, REQ-08, REQ-11)
+  const t0 = Date.now();
+  let outcome: TriageOutcome = await triage(ch.directive, b.content as string);
+  outcome = applyHardSanitizer(outcome);
+  // REQ-21: log id + decision + timing only, never full content
+  console.log(`[triage] ${sigId} ${outcome.decision} ${outcome.urgency_code} mode=${outcome.mode} ${Date.now()-t0}ms`);
+
   const signal: SignalRecord = {
-    id: `sig_${Date.now().toString(36)}_${signalCounter}`,
+    id: sigId,
     channelId,
-    source: b.source,
+    source: b.source as string,
     sender: (b.sender as string | undefined) ?? null,
-    content: b.content,
+    content: b.content as string,
     receivedAt: new Date().toISOString(),
-    // Day 1 stub: raw broadcast, no LLM triage yet. Day 2–3 replaces this
-    // with the real pipeline (LLM → validate → sanitize → broadcast).
-    triage: {
-      decision: "PASS",
-      urgency_code: "001",
-      pager_text: (b.content as string).slice(0, 40),
-      reason: "Day 1 stub: no LLM wired yet.",
-      triage: "pending-stub",
-    },
+    triage: outcome,
   };
   storeSignal(ch, signal);
-  await broadcast(ch, { type: "signal", signal, mode: MODE });
-
+  await broadcast(ch, { type: "signal", signal, mode: outcome.mode });
   return c.json({ id: signal.id, channelId, queued: true }, 202);
 });
 
@@ -175,8 +202,8 @@ if (existsSync(webDist)) {
     c.json({
       service: "signal99-server",
       version: VERSION,
-      mode: MODE,
-      note: "Day 1 skeleton: API only. Build apps/web to serve the console.",
+      mode: getMode(),
+      note: "API only. Build apps/web to serve the console.",
     }),
   );
 }
@@ -184,5 +211,5 @@ if (existsSync(webDist)) {
 // ---------------------------------------------------------------- boot
 startGcSweep();
 serve({ fetch: app.fetch, port: PORT }, (info) => {
-  console.log(`[signal99] server listening on http://localhost:${info.port} (mode=${MODE})`);
+  console.log(`[signal99] server listening on http://localhost:${info.port} (mode=${getMode()})`);
 });
