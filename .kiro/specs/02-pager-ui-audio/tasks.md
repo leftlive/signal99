@@ -6,7 +6,7 @@
 
 ## Tasks
 
-- [ ] 1. Build the Web Audio synth (`apps/web/src/lib/audio.ts`) — pure
+- [x] 1. Build the Web Audio synth (`apps/web/src/lib/audio.ts`) — pure
       functions: `beep(code)` patterns per design table (911 triple 2400 Hz,
       404 double 2800 Hz, 200 double-short, 001 single), `click()` for keys,
       `setMuted()`, lazy `AudioContext` on first gesture. Unit-test the
