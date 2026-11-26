@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Header } from "./components/Header";
 import { PagerUnit, type PagerState, type Telegram } from "./components/PagerUnit";
+import { NoiseGraveyard, type DroppedSignal } from "./components/NoiseGraveyard";
 import * as audio from "./lib/audio";
 
 // Day 1 skeleton console: SSE status + raw signal stream + minimal Pager Unit.
@@ -139,6 +140,17 @@ export default function App() {
       setStatus("closed");
     };
   }, []);
+
+  // Derive dropped signals from signals list (all signals with decision === "DROP")
+  const droppedSignals: DroppedSignal[] = signals
+    .filter((s) => s.triage.decision === "DROP")
+    .map((s) => ({
+      id: s.id,
+      content: s.content,
+      source: s.source,
+      reason: s.triage.reason,
+      receivedAt: s.receivedAt,
+    }));
 
   // ACK: stop beeper, fade backlight after 5s, mark read, return to standby
   function handleAck() {
@@ -333,20 +345,27 @@ export default function App() {
           )}
         </section>
 
-        {/* right: pager unit */}
-        <section className="flex flex-col items-center bg-[#0B0C0E] p-6">
-          <h2 className="mb-4 self-start text-xs font-bold tracking-widest text-[#6B7280]">
+        {/* right: pager unit and noise graveyard */}
+        <section className="flex flex-col bg-[#0B0C0E] p-6">
+          <h2 className="mb-4 text-xs font-bold tracking-widest text-[#6B7280]">
             THE PAGER UNIT
           </h2>
-          <PagerUnit
-            ref={pagerUnitRef}
-            telegram={currentTelegram}
-            pagerState={pagerState}
-            onAck={handleAck}
-            onSnooze={handleSnooze}
-            onLog={handleLog}
-            onElLightToggle={handleElLightToggle}
-            elLightMode={elLightMode}
+          <div className="flex justify-center">
+            <PagerUnit
+              ref={pagerUnitRef}
+              telegram={currentTelegram}
+              pagerState={pagerState}
+              onAck={handleAck}
+              onSnooze={handleSnooze}
+              onLog={handleLog}
+              onElLightToggle={handleElLightToggle}
+              elLightMode={elLightMode}
+            />
+          </div>
+          <NoiseGraveyard
+            dropped={droppedSignals}
+            logged={logged}
+            totalSignals={signals.length}
           />
         </section>
       </main>

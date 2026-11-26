@@ -29,7 +29,7 @@
       heartbeat, sound toggle (persisted in localStorage, "sound off until
       first click" hint before first gesture), POP OUT button.
       — _REQ-23, REQ-34, REQ-47_
-- [ ] 5. Build the Noise Graveyard (`components/NoiseGraveyard.tsx`):
+- [x] 5. Build the Noise Graveyard (`components/NoiseGraveyard.tsx`):
       DROPPED list (content, source, one-line reason, time, dropped gray),
       live interception counter (`N intercepted · X% dropped`), DROPPED |
       LOGGED tabs (client-side only, no reload).
