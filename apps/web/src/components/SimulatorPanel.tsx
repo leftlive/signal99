@@ -4,23 +4,31 @@ interface SimulatorPanelProps {
   channelId: string;
 }
 
-type SimulatorState = "idle" | "running" | "rate-limited";
+type SimulatorState = "idle" | "running" | "in-flight" | "rate-limited";
 
 /**
  * Chaos Simulator panel: RUN CHAOS button, progress state, 2-runs/min limit note,
  * and 429 rate-limit inline text.
+ *
+ * State machine:
+ * - idle: button ready
+ * - running: POST in flight (button shows "running…", disabled)
+ * - in-flight: 202 received, 18-second run countdown active
+ *              (button shows countdown "RUNNING… XXs", disabled)
+ * - rate-limited: 429 received, cooldown countdown active
+ *                 (button shows "RUN CHAOS…", disabled, inline error text)
  */
 export function SimulatorPanel({ channelId }: SimulatorPanelProps) {
   const [state, setState] = useState<SimulatorState>("idle");
   const [errorMessage, setErrorMessage] = useState<string>("");
-  const [cooldownRemaining, setCooldownRemaining] = useState<number>(0);
+  const [countdownRemaining, setCountdownRemaining] = useState<number>(0);
 
-  // Countdown timer for rate-limit cooldown
+  // Unified countdown timer for both run progress (18s) and rate-limit cooldown
   useEffect(() => {
-    if (cooldownRemaining <= 0) return;
-    
+    if (countdownRemaining <= 0) return;
+
     const timer = setInterval(() => {
-      setCooldownRemaining((prev) => {
+      setCountdownRemaining((prev) => {
         const next = prev - 1;
         if (next <= 0) {
           setState("idle");
@@ -31,7 +39,7 @@ export function SimulatorPanel({ channelId }: SimulatorPanelProps) {
     }, 1000);
 
     return () => clearInterval(timer);
-  }, [cooldownRemaining]);
+  }, [countdownRemaining]);
 
   async function handleRunChaos() {
     setState("running");
@@ -52,7 +60,7 @@ export function SimulatorPanel({ channelId }: SimulatorPanelProps) {
         const retryAfter = body.retryAfterSec ?? 60;
         setState("rate-limited");
         setErrorMessage(`rate limited — try again in ${retryAfter}s`);
-        setCooldownRemaining(retryAfter);
+        setCountdownRemaining(retryAfter);
         return;
       }
 
@@ -63,8 +71,9 @@ export function SimulatorPanel({ channelId }: SimulatorPanelProps) {
         );
       }
 
-      // Success: simulator started
-      setState("idle");
+      // Success: 202 received, simulator is now running on the server for 18 seconds
+      setState("in-flight");
+      setCountdownRemaining(18);
       setErrorMessage("");
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -73,9 +82,12 @@ export function SimulatorPanel({ channelId }: SimulatorPanelProps) {
     }
   }
 
-  const isDisabled = state === "running" || state === "rate-limited";
-  const buttonText =
-    state === "running" ? "running…" : "RUN CHAOS — 18 SECONDS · 15–20 SIGNALS";
+  const isDisabled = state === "running" || state === "in-flight" || state === "rate-limited";
+  const buttonText = (() => {
+    if (state === "running") return "running…";
+    if (state === "in-flight") return `RUNNING… ${countdownRemaining}s`;
+    return "RUN CHAOS — 18 SECONDS · 15–20 SIGNALS";
+  })();
 
   return (
     <div className="mb-6">
