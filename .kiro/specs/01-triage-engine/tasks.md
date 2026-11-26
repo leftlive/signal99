@@ -22,14 +22,14 @@
 
 ## Day 2–3 — Triage core (2026-11-27 → 11-28)
 
-- [ ] Implement the hard sanitizer as a pure function
+- [x] Implement the hard sanitizer as a pure function
       (`sanitizePagerText`) + unit tests (uppercase, strip, truncate,
       empty → DROP) — _REQ-11, REQ-12_
-- [ ] Pick LLM provider (Nova Lite / Haiku / Gemini Flash) by latency +
+- [x] Pick LLM provider (Nova Lite / Haiku / Gemini Flash) by latency +
       cost; wire server env key; structured JSON output — _REQ-08, REQ-09_
-- [ ] Implement LLM triage call with 4 s timeout + Zod schema validation
+- [x] Implement LLM triage call with 4 s timeout + Zod schema validation
       (malformed → fallback) — _REQ-08, REQ-09, REQ-10_
-- [ ] Implement the local keyword + weighted-rules fallback engine
+- [x] Implement the local keyword + weighted-rules fallback engine
       (911/404/200 sets, tie-break by urgency) — _REQ-15, REQ-16_
 - [ ] Surface fallback mode in health + SSE `init` + console
       `LOCAL FALLBACK` indicator — _REQ-17, REQ-20_
