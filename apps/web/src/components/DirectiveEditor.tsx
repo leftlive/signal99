@@ -17,9 +17,15 @@ export function DirectiveEditor({ directive, onSave }: DirectiveEditorProps) {
   const [isSaving, setIsSaving] = useState(false);
 
   // Sync textarea to prop when directive changes from SSE
+  // Only clear saveState if this is a genuine external change (directive differs from text).
+  // If directive === text, it's the echo of our own save; keep "saved ✓" visible.
   useEffect(() => {
-    setText(directive);
-    setSaveState(""); // Clear any saved/failed state when directive changes
+    if (directive !== text) {
+      // Genuine external change: sync textarea and clear saved/failed state
+      setText(directive);
+      setSaveState("");
+    }
+    // Else: directive equals text (echo of our save), so leave both unchanged
   }, [directive]);
 
   async function handleSave() {
