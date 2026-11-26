@@ -12,7 +12,7 @@
       `setMuted()`, lazy `AudioContext` on first gesture. Unit-test the
       pattern table (frequencies/durations) without a browser.
       — _REQ-32, REQ-33_
-- [ ] 2. Build the Pager Unit component (`components/PagerUnit.tsx`) as a
+- [x] 2. Build the Pager Unit component (`components/PagerUnit.tsx`) as a
       pure view of `{telegram, pagerState}`: dot-matrix LCD (code + 40-char
       text, ghosting lag), urgency lamp per code, silkscreen markings
       (`MODEL S-99 / VHF 152.48MHz`), signal LED, EL LIGHT switch
