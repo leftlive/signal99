@@ -59,7 +59,7 @@
       → localStorage → `demo` with persistence; SSE reconnect backoff
       (1→2→5→30 s), header dot only, no banners.
       — _REQ-24, REQ-45, REQ-46_
-- [ ] 11. End-to-end verification: run the Chaos Simulator in Chrome and
+- [x] 11. End-to-end verification: run the Chaos Simulator in Chrome and
       verify — 911 triple-beep + red lamp + LCD telegram; DROP silent into
       the Graveyard with counter rising; ACK/SNOOZE/LOG keys + `A`/`S`/`L`
       all work; PiP opens, mirrors, closes cleanly; sound toggle persists
