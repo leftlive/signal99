@@ -1,0 +1,11 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: dark;
+}
+
+body {
+  background: #0b0c0e;
+  color: #e6e8ec;
+  font-family: Inter, "Geist Sans", system-ui, sans-serif;
+}

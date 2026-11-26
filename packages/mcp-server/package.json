@@ -1,0 +1,1 @@
+{"description":"signal99-mcp — MCP server exposing the page_user tool so Kiro can page the operator. Stub on Day 1; implemented Day 6 (see .kiro/specs/03-mcp-webhook-bridge/ when written).","name":"signal99-mcp","private":true,"version":"0.1.0"}
