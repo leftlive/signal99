@@ -18,7 +18,7 @@
       (`MODEL S-99 / VHF 152.48MHz`), signal LED, EL LIGHT switch
       (green/amber backlight), standby text when idle. No state of its own.
       — _REQ-25, REQ-26, REQ-27, REQ-28_
-- [ ] 3. Wire the pager state machine in `App.tsx` (standby / ringing /
+- [x] 3. Wire the pager state machine in `App.tsx` (standby / ringing /
       snoozed) + the three keys: ACK (stop beep, fade 5 s), SNOOZE
       (amber, silent 15 min / 10 s demo, re-beep), LOG (archive to LOGGED
       list, back to standby). Keys disabled per state; keyboard `A`/`S`/`L`

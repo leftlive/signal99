@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { PagerUnit, type PagerState, type Telegram } from "./components/PagerUnit";
+import * as audio from "./lib/audio";
 
 // Day 1 skeleton console: SSE status + raw signal stream + minimal Pager Unit.
 // Fine visuals, Web Audio beeps and Document PiP land Day 4–5 (spec 02).
@@ -28,13 +30,24 @@ type ConnStatus = "connecting" | "open" | "error" | "closed";
 export default function App() {
   const [status, setStatus] = useState<ConnStatus>("connecting");
   const [signals, setSignals] = useState<SignalRecord[]>([]);
+  const [logged, setLogged] = useState<Telegram[]>([]);
   const [lastBeat, setLastBeat] = useState<string | null>(null);
   const [mode, setMode] = useState<string>("?");
   const [testContent, setTestContent] = useState(
     "Stripe webhook 504 timeout on prod checkout",
   );
   const [sendState, setSendState] = useState<string>("");
+  
+  // Pager state machine: standby / ringing / snoozed
+  const [pagerState, setPagerState] = useState<PagerState>("standby");
+  const [currentTelegram, setCurrentTelegram] = useState<Telegram | null>(null);
+  const [elLightMode, setElLightMode] = useState<"green" | "amber">("green");
+  
+  // Timers for SNOOZE and backlight fade
+  const snoozeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const fadeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const esRef = useRef<EventSource | null>(null);
+  const pagerUnitRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const es = new EventSource(`/api/stream/${CHANNEL_ID}`);
@@ -60,6 +73,19 @@ export default function App() {
       };
       setSignals((prev) => [data.signal, ...prev].slice(0, 50));
       setMode(data.mode);
+      
+      // Handle PASS signal: show on pager and play beep
+      if (data.signal.triage.decision === "PASS") {
+        const telegram: Telegram = {
+          code: data.signal.triage.urgency_code as "911" | "404" | "200" | "001",
+          text: data.signal.triage.pager_text,
+        };
+        setCurrentTelegram(telegram);
+        setPagerState("ringing");
+        // Play beep once for this code
+        audio.beep(telegram.code);
+      }
+      // DROP signals are silent: do nothing audio-wise
     });
 
     es.addEventListener("heartbeat", (ev) => {
@@ -74,7 +100,102 @@ export default function App() {
     };
   }, []);
 
-  const last = signals[0];
+  // ACK: stop beeper, fade backlight after 5s, mark read, return to standby
+  function handleAck() {
+    audio.click();
+    // Clear any pending snooze timer
+    if (snoozeTimerRef.current) {
+      clearTimeout(snoozeTimerRef.current);
+      snoozeTimerRef.current = null;
+    }
+    setPagerState("standby");
+    // Fade backlight after 5 seconds (optional visual: could also fade immediately)
+    // For now, just go to standby immediately
+    setCurrentTelegram(null);
+  }
+
+  // SNOOZE: silence 15 min (10 s in demo), amber backlight, then re-beep
+  function handleSnooze() {
+    audio.click();
+    if (!currentTelegram) return;
+    
+    setPagerState("snoozed");
+    setElLightMode("amber");
+    
+    // Clear any pending snooze timer
+    if (snoozeTimerRef.current) {
+      clearTimeout(snoozeTimerRef.current);
+    }
+    
+    // Wait 15 min (or 10 s in demo), then re-beep and go back to ringing
+    const delay = CHANNEL_ID === "demo" ? 10000 : 15 * 60 * 1000;
+    snoozeTimerRef.current = setTimeout(() => {
+      setPagerState("ringing");
+      setElLightMode("green");
+      // Re-beep the same telegram
+      audio.beep(currentTelegram.code);
+      snoozeTimerRef.current = null;
+    }, delay);
+  }
+
+  // LOG: archive to logged list, return to standby
+  function handleLog() {
+    audio.click();
+    if (currentTelegram) {
+      setLogged((prev) => [currentTelegram, ...prev]);
+    }
+    // Clear any pending snooze timer
+    if (snoozeTimerRef.current) {
+      clearTimeout(snoozeTimerRef.current);
+      snoozeTimerRef.current = null;
+    }
+    setPagerState("standby");
+    setCurrentTelegram(null);
+    setElLightMode("green");
+  }
+
+  // EL LIGHT toggle: green ↔ amber
+  function handleElLightToggle() {
+    audio.click();
+    setElLightMode((prev) => (prev === "green" ? "amber" : "green"));
+  }
+
+  // Keyboard shortcuts: A = ACK, S = SNOOZE, L = LOG
+  // Disabled when focus is in a text field
+  useEffect(() => {
+    function handleKeyDown(e: KeyboardEvent) {
+      // Check if focus is in a text input or textarea
+      const target = e.target as HTMLElement;
+      const isFocusedOnInput =
+        target.tagName === "INPUT" || target.tagName === "TEXTAREA";
+      if (isFocusedOnInput) return;
+
+      const key = e.key.toUpperCase();
+      
+      if (key === "A" && pagerState !== "standby" && pagerState !== "in-pip") {
+        handleAck();
+      } else if (key === "S" && pagerState === "ringing") {
+        handleSnooze();
+      } else if (key === "L" && pagerState !== "standby" && pagerState !== "in-pip") {
+        handleLog();
+      }
+    }
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [pagerState, currentTelegram]);
+
+  // Cleanup on unmount
+  useEffect(() => {
+    return () => {
+      if (snoozeTimerRef.current) {
+        clearTimeout(snoozeTimerRef.current);
+      }
+      if (fadeTimerRef.current) {
+        clearTimeout(fadeTimerRef.current);
+      }
+    };
+  }, []);
 
   async function sendTestSignal() {
     setSendState("sending…");
@@ -180,41 +301,21 @@ export default function App() {
           )}
         </section>
 
-        {/* right: pager unit placeholder */}
+        {/* right: pager unit */}
         <section className="flex flex-col items-center bg-[#0B0C0E] p-6">
           <h2 className="mb-4 self-start text-xs font-bold tracking-widest text-[#6B7280]">
             THE PAGER UNIT
           </h2>
-          <div className="w-72 border border-[#22252A] bg-[#14161A] p-4">
-            <div className="mb-2 flex items-center justify-between font-mono text-[10px] tracking-widest text-[#6B7280]">
-              <span>MODEL S-99 · VHF 152.48MHz</span>
-              <span className="inline-block h-2 w-2 rounded-full bg-[#EF4444]" />
-            </div>
-            <div className="flex min-h-24 items-center justify-center bg-[#1A2B1C] p-4 text-center font-mono text-sm leading-relaxed text-[#9EE44A]">
-              {last ? (
-                <>
-                  {last.triage.urgency_code} {last.triage.pager_text}
-                </>
-              ) : (
-                "STANDBY // FOCUS FIREWALL ACTIVE"
-              )}
-            </div>
-            <div className="mt-3 grid grid-cols-3 gap-2">
-              {["ACK", "SNOOZE", "LOG"].map((k) => (
-                <button
-                  key={k}
-                  disabled
-                  title="Day 4–5: physical key state machine"
-                  className="cursor-not-allowed border border-[#22252A] bg-[#0B0C0E] py-2 font-mono text-xs font-bold tracking-widest text-[#6B7280]"
-                >
-                  {k}
-                </button>
-              ))}
-            </div>
-            <p className="mt-3 text-center font-mono text-[10px] text-[#6B7280]">
-              Day 1 placeholder — dot-matrix LCD, beeps &amp; PiP land Day 4–5.
-            </p>
-          </div>
+          <PagerUnit
+            ref={pagerUnitRef}
+            telegram={currentTelegram}
+            pagerState={pagerState}
+            onAck={handleAck}
+            onSnooze={handleSnooze}
+            onLog={handleLog}
+            onElLightToggle={handleElLightToggle}
+            elLightMode={elLightMode}
+          />
         </section>
       </main>
     </div>
