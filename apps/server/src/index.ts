@@ -132,6 +132,12 @@ app.post("/api/signal/:channelId", async (c) => {
     return c.json({ error: "bad_request", message: "`sender` must be a string." }, 400);
   }
 
+  // Extract and validate optional urgency_hint (never a 400, silently ignored if invalid)
+  const validCodes = ["911", "404", "200", "001"];
+  const urgencyHint = typeof b.urgency_hint === "string" && validCodes.includes(b.urgency_hint)
+    ? (b.urgency_hint as string)
+    : undefined;
+
   const ch = getOrCreateChannel(channelId);
   signalCounter += 1;
   const sigId = `sig_${Date.now().toString(36)}_${signalCounter}`;
@@ -151,10 +157,11 @@ app.post("/api/signal/:channelId", async (c) => {
     content: b.content as string,
     receivedAt: new Date().toISOString(),
     triage: outcome,
+    urgencyHint,
   };
   storeSignal(ch, signal);
   await broadcast(ch, { type: "signal", signal, mode: outcome.mode });
-  return c.json({ id: signal.id, channelId, queued: true }, 202);
+  return c.json({ id: signal.id, channelId, queued: true, triage: outcome }, 202);
 });
 
 // ---------------------------------------------------------------- rules (shift directive)

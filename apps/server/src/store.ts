@@ -20,6 +20,7 @@ export type SignalRecord = {
   content: string;
   receivedAt: string;
   triage: TriageOutcome;
+  urgencyHint?: string;
 };
 
 export type ChannelState = {

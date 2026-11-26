@@ -32,7 +32,7 @@
       result shape (decision, urgency_code, pager_text, reason, mode, hint,
       hint_agrees, signal_id, channel).
       — _REQ-51, REQ-54, REQ-56_
-- [ ] 5. Server change — echo triage in the webhook 202 (`apps/server`):
+- [x] 5. Server change — echo triage in the webhook 202 (`apps/server`):
       return `{id, channelId, queued: true, triage: outcome}` from
       `POST /api/signal/:channelId`; accept optional `urgency_hint` in the
       body, store it on the signal record, include it in the broadcast;
