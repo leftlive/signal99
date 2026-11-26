@@ -39,3 +39,4 @@ vite.config.*.timestamp-*
 # misc
 *.tsbuildinfo
 coverage/
+demo/
