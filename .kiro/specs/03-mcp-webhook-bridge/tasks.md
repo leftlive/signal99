@@ -55,7 +55,7 @@
       visible in the channel snapshot. Skip cleanly when stdio spawn is
       unavailable.
       — _REQ-61_
-- [ ] 9. Docs + end-to-end verification: rewrite
+- [x] 9. Docs + end-to-end verification: rewrite
       `packages/mcp-server/README.md` (setup, env vars, `curl` webhook
       example, the "any HTTP client can page" statement, no Slack/Gmail
       claims); run the full loop once by hand (agent → `page_user` → pager
