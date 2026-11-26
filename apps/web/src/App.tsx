@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Header } from "./components/Header";
 import { PagerUnit, type PagerState, type Telegram } from "./components/PagerUnit";
 import * as audio from "./lib/audio";
 
@@ -43,11 +44,50 @@ export default function App() {
   const [currentTelegram, setCurrentTelegram] = useState<Telegram | null>(null);
   const [elLightMode, setElLightMode] = useState<"green" | "amber">("green");
   
+  // Audio and gesture tracking: single source of truth for the entire app
+  const [soundOn, setSoundOn] = useState(true);
+  const [hasGestured, setHasGestured] = useState(false);
+  
   // Timers for SNOOZE and backlight fade
   const snoozeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fadeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const esRef = useRef<EventSource | null>(null);
   const pagerUnitRef = useRef<HTMLDivElement>(null);
+
+  // Load sound preference from localStorage on mount
+  useEffect(() => {
+    const stored = localStorage.getItem("signal99:sound");
+    const soundEnabled = stored !== null ? stored === "true" : true;
+    setSoundOn(soundEnabled);
+    audio.setMuted(!soundEnabled);
+  }, []);
+
+  // Track first user gesture (click or keydown anywhere on page)
+  useEffect(() => {
+    if (hasGestured) return;
+
+    function handleGesture() {
+      setHasGestured(true);
+      window.removeEventListener("click", handleGesture);
+      window.removeEventListener("keydown", handleGesture);
+    }
+
+    window.addEventListener("click", handleGesture);
+    window.addEventListener("keydown", handleGesture);
+
+    return () => {
+      window.removeEventListener("click", handleGesture);
+      window.removeEventListener("keydown", handleGesture);
+    };
+  }, [hasGestured]);
+
+  // Handle sound toggle
+  function handleSoundToggle() {
+    const newSoundOn = !soundOn;
+    setSoundOn(newSoundOn);
+    localStorage.setItem("signal99:sound", String(newSoundOn));
+    audio.setMuted(!newSoundOn);
+  }
 
   useEffect(() => {
     const es = new EventSource(`/api/stream/${CHANNEL_ID}`);
@@ -218,29 +258,21 @@ export default function App() {
     }
   }
 
-  const dot =
-    status === "open"
-      ? "bg-[#84CC16]"
-      : status === "connecting"
-        ? "bg-[#F59E0B]"
-        : "bg-[#EF4444]";
-
   return (
     <div className="min-h-screen bg-[#0B0C0E] text-[#E6E8EC]">
-      {/* header */}
-      <header className="flex items-center justify-between border-b border-[#22252A] px-6 py-3">
-        <div className="flex items-baseline gap-3">
-          <h1 className="text-lg font-bold tracking-widest">SIGNAL-99</h1>
-          <span className="font-mono text-xs text-[#6B7280]">
-            AI PAGING DESK · CH {CHANNEL_ID.toUpperCase()} · MODE {mode.toUpperCase()}
-          </span>
-        </div>
-        <div className="flex items-center gap-2 font-mono text-xs text-[#6B7280]">
-          <span className={`inline-block h-2 w-2 rounded-full ${dot}`} />
-          SSE {status.toUpperCase()}
-          {lastBeat && <span>· ♥ {new Date(lastBeat).toLocaleTimeString()}</span>}
-        </div>
-      </header>
+      <Header
+        channelId={CHANNEL_ID}
+        mode={mode}
+        status={status}
+        lastBeat={lastBeat}
+        soundOn={soundOn}
+        onToggleSound={handleSoundToggle}
+        hasGestured={hasGestured}
+        onPopOut={() => {
+          // Task 9 will implement real PiP window; for now, this is a no-op
+          console.log("POP OUT clicked (Task 9 will implement PiP window)");
+        }}
+      />
 
       {/* 60/40 split */}
       <main className="grid grid-cols-[60%_40%] gap-px bg-[#22252A]">

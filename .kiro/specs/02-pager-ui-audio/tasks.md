@@ -24,7 +24,7 @@
       list, back to standby). Keys disabled per state; keyboard `A`/`S`/`L`
       with focus guard (ignored inside text fields).
       — _REQ-29, REQ-30, REQ-31_
-- [ ] 4. Build the header (`components/Header.tsx`): wordmark, channel id,
+- [x] 4. Build the header (`components/Header.tsx`): wordmark, channel id,
       mode badge (`LLM` / `LOCAL FALLBACK`), SSE status dot + last
       heartbeat, sound toggle (persisted in localStorage, "sound off until
       first click" hint before first gesture), POP OUT button.
