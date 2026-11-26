@@ -25,7 +25,7 @@
       advisory. Validation failures return tool errors naming the field and
       the four valid codes, before any network call.
       — _REQ-49, REQ-53_
-- [ ] 4. Webhook POST client (`src/webhook.ts`): POST
+- [x] 4. Webhook POST client (`src/webhook.ts`): POST
       `{source, content, sender: "mcp:page_user"}` with a 5 s
       AbortController timeout; map fetch/429/400/5xx/timeout to the error
       table in the design doc; on 202 map the `triage` object into the tool
