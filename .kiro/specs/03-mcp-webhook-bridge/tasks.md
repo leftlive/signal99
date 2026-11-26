@@ -19,7 +19,7 @@
       channel, else ConfigError with the exact plain-language message).
       Unit-test all three branches.
       — _REQ-50_
-- [ ] 3. `page_user` tool definition (`src/page-user.ts`): Zod input schema
+- [x] 3. `page_user` tool definition (`src/page-user.ts`): Zod input schema
       (`summary` required non-empty, `urgency_hint` enum, `source` default
       `"mcp"`), tool description stating triage decides and the hint is
       advisory. Validation failures return tool errors naming the field and
