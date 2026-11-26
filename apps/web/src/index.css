@@ -9,3 +9,37 @@ body {
   color: #e6e8ec;
   font-family: Inter, "Geist Sans", system-ui, sans-serif;
 }
+
+/* Responsive layout: 60/40 split at 900px and above */
+@media (min-width: 900px) {
+  main.responsive-layout {
+    display: grid;
+    grid-template-columns: 60% 40%;
+    gap: 1px;
+    background-color: #22252a;
+  }
+
+  main.responsive-layout > section {
+    order: auto;
+  }
+}
+
+/* Below 900px: single column, Pager Unit first */
+@media (max-width: 899px) {
+  main.responsive-layout {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 1px;
+    background-color: #22252a;
+  }
+
+  /* Pager Unit section comes first */
+  main.responsive-layout > section:last-child {
+    order: -1;
+  }
+
+  /* Switchboard comes second */
+  main.responsive-layout > section:first-child {
+    order: 0;
+  }
+}

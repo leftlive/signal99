@@ -54,7 +54,7 @@
       with no state lost; unsupported browser → button disabled + inline
       note.
       — _REQ-42, REQ-43, REQ-44_
-- [ ] 10. Responsive + connection hardening: single-column stack below
+- [x] 10. Responsive + connection hardening: single-column stack below
       900px (Pager Unit first, then Switchboard); channel from `?channel=`
       → localStorage → `demo` with persistence; SSE reconnect backoff
       (1→2→5→30 s), header dot only, no banners.

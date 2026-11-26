@@ -12,7 +12,33 @@ import * as pip from "./lib/pip";
 // Day 1 skeleton console: SSE status + raw signal stream + minimal Pager Unit.
 // Fine visuals, Web Audio beeps and Document PiP land Day 4–5 (spec 02).
 
-const CHANNEL_ID = "demo";
+/**
+ * Resolve the channel ID from URL parameter, localStorage, or fallback to "demo"
+ */
+function resolveChannelId(): string {
+  // 1. Check URL parameter ?channel=
+  const params = new URLSearchParams(window.location.search);
+  const urlChannel = params.get("channel");
+  if (urlChannel && urlChannel.trim()) {
+    return urlChannel.trim();
+  }
+
+  // 2. Check localStorage
+  const storedChannel = localStorage.getItem("signal99:channel");
+  if (storedChannel && storedChannel.trim()) {
+    return storedChannel.trim();
+  }
+
+  // 3. Default to demo
+  return "demo";
+}
+
+/**
+ * Persist the active channel to localStorage
+ */
+function persistChannelId(channelId: string): void {
+  localStorage.setItem("signal99:channel", channelId);
+}
 
 type TriageStub = {
   decision: string;
@@ -35,6 +61,9 @@ type SignalRecord = {
 type ConnStatus = "connecting" | "open" | "error" | "closed";
 
 export default function App() {
+  // Channel resolution: URL param → localStorage → "demo"
+  const [channelId, setChannelId] = useState<string>(() => resolveChannelId());
+  
   const [status, setStatus] = useState<ConnStatus>("connecting");
   const [signals, setSignals] = useState<SignalRecord[]>([]);
   const [logged, setLogged] = useState<Telegram[]>([]);
@@ -63,6 +92,8 @@ export default function App() {
   const snoozeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fadeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const esRef = useRef<EventSource | null>(null);
+  const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reconnectCountRef = useRef<number>(0);
   const pagerUnitRef = useRef<HTMLDivElement>(null);
 
   // Load sound preference from localStorage on mount
@@ -76,39 +107,52 @@ export default function App() {
     setPipSupported(pip.isPipSupported());
   }, []);
 
-  // Track first user gesture (click or keydown anywhere on page)
+  // Persist channel on change
   useEffect(() => {
-    if (hasGestured) return;
+    persistChannelId(channelId);
+  }, [channelId]);
 
-    function handleGesture() {
-      setHasGestured(true);
-      window.removeEventListener("click", handleGesture);
-      window.removeEventListener("keydown", handleGesture);
-    }
-
-    window.addEventListener("click", handleGesture);
-    window.addEventListener("keydown", handleGesture);
-
-    return () => {
-      window.removeEventListener("click", handleGesture);
-      window.removeEventListener("keydown", handleGesture);
-    };
-  }, [hasGestured]);
-
-  // Handle sound toggle
-  function handleSoundToggle() {
-    const newSoundOn = !soundOn;
-    setSoundOn(newSoundOn);
-    localStorage.setItem("signal99:sound", String(newSoundOn));
-    audio.setMuted(!newSoundOn);
+  /**
+   * Calculate backoff delay in milliseconds: 1s → 2s → 5s → max 30s
+   */
+  function getBackoffDelay(attemptCount: number): number {
+    const delays = [1000, 2000, 5000, 30000];
+    return delays[Math.min(attemptCount, delays.length - 1)];
   }
 
-  useEffect(() => {
-    const es = new EventSource(`/api/stream/${CHANNEL_ID}`);
+  /**
+   * Connect to SSE with automatic backoff reconnection on drop
+   */
+  function connectSSE() {
+    if (esRef.current) {
+      esRef.current.close();
+      esRef.current = null;
+    }
+
+    setStatus("connecting");
+    const es = new EventSource(`/api/stream/${channelId}`);
     esRef.current = es;
 
-    es.onopen = () => setStatus("open");
-    es.onerror = () => setStatus((s) => (s === "open" ? "error" : s));
+    es.onopen = () => {
+      setStatus("open");
+      reconnectCountRef.current = 0; // Reset backoff counter on successful connection
+    };
+
+    es.onerror = () => {
+      if (esRef.current === es) {
+        // Only handle error if this is still the active EventSource
+        setStatus("error");
+        es.close();
+        esRef.current = null;
+
+        // Schedule reconnect with backoff
+        const delay = getBackoffDelay(reconnectCountRef.current);
+        reconnectCountRef.current += 1;
+        reconnectTimerRef.current = setTimeout(() => {
+          connectSSE();
+        }, delay);
+      }
+    };
 
     es.addEventListener("init", (ev) => {
       const data = JSON.parse((ev as MessageEvent).data) as {
@@ -150,13 +194,51 @@ export default function App() {
       const data = JSON.parse((ev as MessageEvent).data) as { at: string };
       setLastBeat(data.at);
     });
+  }
+
+  // Track first user gesture (click or keydown anywhere on page)
+  useEffect(() => {
+    if (hasGestured) return;
+
+    function handleGesture() {
+      setHasGestured(true);
+      window.removeEventListener("click", handleGesture);
+      window.removeEventListener("keydown", handleGesture);
+    }
+
+    window.addEventListener("click", handleGesture);
+    window.addEventListener("keydown", handleGesture);
 
     return () => {
-      es.close();
-      esRef.current = null;
+      window.removeEventListener("click", handleGesture);
+      window.removeEventListener("keydown", handleGesture);
+    };
+  }, [hasGestured]);
+
+  // Establish SSE connection whenever channel changes
+  useEffect(() => {
+    connectSSE();
+
+    return () => {
+      if (esRef.current) {
+        esRef.current.close();
+        esRef.current = null;
+      }
+      if (reconnectTimerRef.current) {
+        clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+      }
       setStatus("closed");
     };
-  }, []);
+  }, [channelId]);
+
+  // Handle sound toggle
+  function handleSoundToggle() {
+    const newSoundOn = !soundOn;
+    setSoundOn(newSoundOn);
+    localStorage.setItem("signal99:sound", String(newSoundOn));
+    audio.setMuted(!newSoundOn);
+  }
 
   // Derive dropped signals from signals list (all signals with decision === "DROP")
   const droppedSignals: DroppedSignal[] = signals
@@ -197,7 +279,7 @@ export default function App() {
     }
     
     // Wait 15 min (or 10 s in demo), then re-beep and go back to ringing
-    const delay = CHANNEL_ID === "demo" ? 10000 : 15 * 60 * 1000;
+    const delay = channelId === "demo" ? 10000 : 15 * 60 * 1000;
     snoozeTimerRef.current = setTimeout(() => {
       setPagerState("ringing");
       setElLightMode("green");
@@ -499,7 +581,7 @@ export default function App() {
   async function sendTestSignal() {
     setSendState("sending…");
     try {
-      const res = await fetch(`/api/signal/${CHANNEL_ID}`, {
+      const res = await fetch(`/api/signal/${channelId}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -518,7 +600,7 @@ export default function App() {
   }
 
   async function handleSaveDirective(newDirective: string) {
-    const res = await fetch(`/api/rules/${CHANNEL_ID}`, {
+    const res = await fetch(`/api/rules/${channelId}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ directive: newDirective }),
@@ -537,7 +619,7 @@ export default function App() {
   return (
     <div className="min-h-screen bg-[#0B0C0E] text-[#E6E8EC]">
       <Header
-        channelId={CHANNEL_ID}
+        channelId={channelId}
         mode={mode}
         status={status}
         lastBeat={lastBeat}
@@ -548,9 +630,9 @@ export default function App() {
         onPopOut={handlePopOut}
       />
 
-      {/* 60/40 split */}
-      <main className="grid grid-cols-[60%_40%] gap-px bg-[#22252A]">
-        {/* left: switchboard console — raw signal stream */}
+      {/* Responsive layout: 60/40 split above 900px, single column below (Pager first) */}
+      <main className="responsive-layout">
+        {/* Switchboard console (60% above 900px, second on mobile) */}
         <section className="bg-[#0B0C0E] p-6">
           <h2 className="mb-4 text-xs font-bold tracking-widest text-[#6B7280]">
             SWITCHBOARD CONSOLE
@@ -561,7 +643,7 @@ export default function App() {
             onSave={handleSaveDirective}
           />
 
-          <SimulatorPanel channelId={CHANNEL_ID} />
+          <SimulatorPanel channelId={channelId} />
 
           <h3 className="mb-1 text-xs font-bold tracking-widest text-[#6B7280]">
             TEST SIGNAL SENDER
@@ -590,7 +672,7 @@ export default function App() {
           <SignalStream signals={signals} />
         </section>
 
-        {/* right: pager unit and noise graveyard */}
+        {/* Pager unit and noise graveyard (40% above 900px, first on mobile) */}
         <section className="flex flex-col bg-[#0B0C0E] p-6">
           <h2 className="mb-4 text-xs font-bold tracking-widest text-[#6B7280]">
             THE PAGER UNIT
