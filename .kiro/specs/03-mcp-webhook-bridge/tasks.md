@@ -14,7 +14,7 @@
       dist/index.js` starts without env vars (it must fail only when a tool
       is actually called without config).
       — _REQ-48, REQ-58, REQ-62_
-- [ ] 2. Config resolution (`src/config.ts` + `src/errors.ts`): implement
+- [x] 2. Config resolution (`src/config.ts` + `src/errors.ts`): implement
       `resolveWebhookUrl()` per the design order (full URL, then server +
       channel, else ConfigError with the exact plain-language message).
       Unit-test all three branches.
