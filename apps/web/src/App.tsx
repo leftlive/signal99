@@ -4,6 +4,7 @@ import { PagerUnit, type PagerState, type Telegram } from "./components/PagerUni
 import { NoiseGraveyard, type DroppedSignal } from "./components/NoiseGraveyard";
 import { DirectiveEditor } from "./components/DirectiveEditor";
 import { SimulatorPanel } from "./components/SimulatorPanel";
+import { SignalStream } from "./components/SignalStream";
 import * as audio from "./lib/audio";
 
 // Day 1 skeleton console: SSE status + raw signal stream + minimal Pager Unit.
@@ -349,35 +350,7 @@ export default function App() {
           <h3 className="mb-1 text-xs font-bold tracking-widest text-[#6B7280]">
             RAW SIGNAL STREAM
           </h3>
-
-          {signals.length === 0 ? (
-            <p className="font-mono text-sm text-[#6B7280]">
-              No signals yet — send a test signal or POST /api/signal/demo.
-            </p>
-          ) : (
-            <ul className="space-y-2">
-              {signals.map((s) => (
-                <li
-                  key={s.id}
-                  className="border border-[#22252A] bg-[#14161A] p-3 font-mono text-xs leading-relaxed"
-                >
-                  <div className="flex justify-between text-[#6B7280]">
-                    <span>
-                      {s.id} · {s.source}
-                      {s.sender ? ` · ${s.sender}` : ""}
-                    </span>
-                    <span>{new Date(s.receivedAt).toLocaleTimeString()}</span>
-                  </div>
-                  <div className="mt-1 break-words text-[#E6E8EC]">{s.content}</div>
-                  <div className="mt-1 text-[#6B7280]">
-                    triage: {s.triage.decision} {s.triage.urgency_code} ·{" "}
-                    {s.triage.pager_text} · {s.triage.reason}
-                    {s.triage.triage ? ` [${s.triage.triage}]` : ""}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
+          <SignalStream signals={signals} />
         </section>
 
         {/* right: pager unit and noise graveyard */}

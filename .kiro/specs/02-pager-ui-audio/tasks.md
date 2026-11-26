@@ -42,7 +42,7 @@
       `RUN CHAOS — 18 SECONDS · 15–20 SIGNALS` button → `POST /api/simulate`,
       in-flight progress state, 2-runs/min note, 429 as inline text.
       — _REQ-39_
-- [ ] 8. Finish the switchboard stream (`components/SignalStream.tsx`):
+- [x] 8. Finish the switchboard stream (`components/SignalStream.tsx`):
       PASS/DROP badges with code lamp colors, pager text + one-line reason
       per row, newest first (max 50); keep the Day 1 test sender as-is
       (inline send result, no reply path).
