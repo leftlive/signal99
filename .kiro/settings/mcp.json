@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "signal99-mcp": {
+      "command": "node",
+      "args": ["packages/mcp-server/dist/index.js"],
+      "disabled": false
+    }
+  }
+}

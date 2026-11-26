@@ -39,7 +39,7 @@
       invalid hints are ignored, never a 400. Add server tests for the echo
       and the hint handling. SSE shapes unchanged.
       — _REQ-52, REQ-55_
-- [ ] 6. Register the server (`.kiro/settings/mcp.json`): `signal99-mcp`
+- [x] 6. Register the server (`.kiro/settings/mcp.json`): `signal99-mcp`
       with command `node`, args `packages/mcp-server/dist/index.js`,
       `disabled: false`. No `env` block, no URL, no channel id in the file.
       Verify Kiro lists the tool for this workspace (`.kiro/settings/mcp.json`
