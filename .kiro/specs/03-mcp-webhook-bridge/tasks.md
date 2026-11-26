@@ -45,7 +45,7 @@
       Verify Kiro lists the tool for this workspace (`.kiro/settings/mcp.json`
       is read on launch; record the check).
       — _REQ-57_
-- [ ] 7. Unit tests (`src/__tests__/page-user.test.ts`, mocked fetch):
+- [x] 7. Unit tests (`src/__tests__/page-user.test.ts`, mocked fetch):
       validation errors, 202 mapping incl. `hint_agrees` true/false,
       429 with retry seconds, unreachable, timeout. All green via vitest.
       — _REQ-60_
