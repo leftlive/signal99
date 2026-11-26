@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Header } from "./components/Header";
 import { PagerUnit, type PagerState, type Telegram } from "./components/PagerUnit";
 import { NoiseGraveyard, type DroppedSignal } from "./components/NoiseGraveyard";
+import { DirectiveEditor } from "./components/DirectiveEditor";
 import * as audio from "./lib/audio";
 
 // Day 1 skeleton console: SSE status + raw signal stream + minimal Pager Unit.
@@ -35,6 +36,7 @@ export default function App() {
   const [logged, setLogged] = useState<Telegram[]>([]);
   const [lastBeat, setLastBeat] = useState<string | null>(null);
   const [mode, setMode] = useState<string>("?");
+  const [directive, setDirective] = useState<string>("");
   const [testContent, setTestContent] = useState(
     "Stripe webhook 504 timeout on prod checkout",
   );
@@ -101,9 +103,13 @@ export default function App() {
       const data = JSON.parse((ev as MessageEvent).data) as {
         signals: SignalRecord[];
         mode: string;
+        rules?: { directive: string; active: boolean };
       };
       setSignals([...data.signals].reverse());
       setMode(data.mode);
+      if (data.rules) {
+        setDirective(data.rules.directive);
+      }
       setStatus("open");
     });
 
@@ -270,6 +276,23 @@ export default function App() {
     }
   }
 
+  async function handleSaveDirective(newDirective: string) {
+    const res = await fetch(`/api/rules/${CHANNEL_ID}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ directive: newDirective }),
+    });
+    if (!res.ok) {
+      const body = (await res.json()) as { error?: string; message?: string };
+      throw new Error(body.message ?? body.error ?? `HTTP ${res.status}`);
+    }
+    // Update canonical directive on success
+    const data = (await res.json()) as { rules?: { directive: string } };
+    if (data.rules) {
+      setDirective(data.rules.directive);
+    }
+  }
+
   return (
     <div className="min-h-screen bg-[#0B0C0E] text-[#E6E8EC]">
       <Header
@@ -290,13 +313,18 @@ export default function App() {
       <main className="grid grid-cols-[60%_40%] gap-px bg-[#22252A]">
         {/* left: switchboard console — raw signal stream */}
         <section className="bg-[#0B0C0E] p-6">
-          <h2 className="mb-1 text-xs font-bold tracking-widest text-[#6B7280]">
-            SWITCHBOARD — RAW SIGNAL STREAM
+          <h2 className="mb-4 text-xs font-bold tracking-widest text-[#6B7280]">
+            SWITCHBOARD CONSOLE
           </h2>
-          <p className="mb-4 font-mono text-xs text-[#6B7280]">
-            Day 2–3: live triage — PASS/DROP + urgency code + one-line reason per signal.
-          </p>
 
+          <DirectiveEditor
+            directive={directive}
+            onSave={handleSaveDirective}
+          />
+
+          <h3 className="mb-1 text-xs font-bold tracking-widest text-[#6B7280]">
+            TEST SIGNAL SENDER
+          </h3>
           <div className="mb-4 flex gap-2">
             <input
               value={testContent}
@@ -314,6 +342,10 @@ export default function App() {
           {sendState && (
             <p className="mb-4 font-mono text-xs text-[#6B7280]">{sendState}</p>
           )}
+
+          <h3 className="mb-1 text-xs font-bold tracking-widest text-[#6B7280]">
+            RAW SIGNAL STREAM
+          </h3>
 
           {signals.length === 0 ? (
             <p className="font-mono text-sm text-[#6B7280]">

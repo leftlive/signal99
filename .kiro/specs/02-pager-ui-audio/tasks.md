@@ -34,7 +34,7 @@
       live interception counter (`N intercepted · X% dropped`), DROPPED |
       LOGGED tabs (client-side only, no reload).
       — _REQ-35, REQ-36, REQ-37_
-- [ ] 6. Build the directive editor (`components/DirectiveEditor.tsx`):
+- [x] 6. Build the directive editor (`components/DirectiveEditor.tsx`):
       textarea prefilled from SSE `init`, SAVE → `POST /api/rules`,
       inline saved/failed state under the editor.
       — _REQ-38_
