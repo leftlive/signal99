@@ -49,7 +49,7 @@
       validation errors, 202 mapping incl. `hint_agrees` true/false,
       429 with retry seconds, unreachable, timeout. All green via vitest.
       — _REQ-60_
-- [ ] 8. Integration test (live server + real MCP stdio client): start the
+- [x] 8. Integration test (live server + real MCP stdio client): start the
       server on an ephemeral port, call `page_user` with the Stripe 504
       summary, assert PASS 911 with non-empty `pager_text` and the signal
       visible in the channel snapshot. Skip cleanly when stdio spawn is
