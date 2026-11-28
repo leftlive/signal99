@@ -11,8 +11,10 @@ Every paged message is formatted as:
 <URGENCY_CODE> <PAGER_TEXT>
 ```
 
-- `PAGER_TEXT`: **at most 40 characters, ALL UPPERCASE ASCII** (A–Z, 0–9,
-  space and ` -/:().` only). Anything else is stripped or replaced.
+- The **whole telegram** (`URGENCY_CODE`, one space, `PAGER_TEXT`) is **at
+  most 40 characters**. So `PAGER_TEXT` is **1–36 characters, ALL UPPERCASE
+  ASCII** (A–Z, 0–9, space and ` -/:().` only). Anything else is stripped or
+  replaced. A displayed telegram is therefore 5–40 characters.
 - `URGENCY_CODE`: one of the four numeric codes below, always present.
 
 ## The four codes
@@ -36,9 +38,10 @@ before broadcast:
 2. Strip every character outside `[A-Z0-9 \-/:().]` (emoji, CJK, control
    characters, quotes, newlines → removed, never escaped into the LCD).
 3. Collapse whitespace runs to a single space; trim.
-4. Hard-truncate to 40 characters. Truncation must not split in a way that
-   leaves a dangling partial word at the end if avoidable — prefer cutting at
-   the last space within 40 chars, else cut at 40.
+4. Hard-truncate to 36 characters (40 minus the 3-digit code and its
+   space). Truncation must not split in a way that leaves a dangling partial
+   word at the end if avoidable — prefer cutting at the last space within 36
+   chars, else cut at 36.
 5. If the result is empty after sanitizing, the message is DROPPED with
    reason `empty-after-sanitize` (never page a blank screen).
 
@@ -68,8 +71,8 @@ Any UI that lets the user type a message back violates this protocol.
 
 | Input (raw) | Decision | Telegram |
 |---|---|---|
-| Stripe webhook 504 timeout on prod | PASS 911 | `911 STRIPE WEBHOOK 504 TIMEOUT - CHECK PROD` |
-| Kiro waiting on DB migration approval | PASS 404 | `404 KIRO BLOCKED - DB MIGRATION NEEDS APPROVAL` |
-| CI build finished green after 42 min | PASS 200 | `200 BUILD GREEN - DEPLOY PIPELINE COMPLETE` |
+| Stripe webhook 504 timeout on prod | PASS 911 | `911 STRIPE WEBHOOK 504 TIMEOUT - PROD` |
+| Kiro waiting on DB migration approval | PASS 404 | `404 KIRO BLOCKED - DB MIGRATION APPROVAL` |
+| CI build finished green after 42 min | PASS 200 | `200 BUILD GREEN - DEPLOY COMPLETE` |
 | Teammate: "lunch?" | DROP | — (reason: non-urgent chit-chat) |
 | Newsletter: weekly digest | DROP | — (reason: marketing mail) |

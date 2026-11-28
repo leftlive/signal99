@@ -17,6 +17,23 @@ export const pageUserInputSchema = z.object({
   summary: z.string().min(1, 'summary must be non-empty'),
   urgency_hint: z.enum(VALID_URGENCY_CODES).optional(),
   source: z.string().default('mcp'),
+  // Spec 04 (REQ-74, REQ-77): optional, additive. Old calls are unchanged.
+  link: z
+    .string()
+    .max(2048, 'link must be at most 2048 characters')
+    .refine((v) => {
+      try {
+        const u = new URL(v);
+        return u.protocol === 'http:' || u.protocol === 'https:';
+      } catch {
+        return false;
+      }
+    }, 'link must be an absolute http(s) URL')
+    .optional(),
+  dedup_key: z
+    .string()
+    .regex(/^[A-Za-z0-9._:-]{1,128}$/, 'dedup_key must match [A-Za-z0-9._:-]{1,128}')
+    .optional(),
 });
 
 export type PageUserInput = z.infer<typeof pageUserInputSchema>;
@@ -40,6 +57,7 @@ export interface WebhookResponse {
   channelId: string;
   queued: boolean;
   triage: TriageOutcome;
+  duplicate?: boolean;
 }
 
 /**
@@ -55,6 +73,10 @@ export interface PageUserToolResult {
   hint_agrees?: boolean;
   signal_id: string;
   channel: string;
+  /** Echoed only when the caller passed a link (spec 04). */
+  link?: string;
+  /** Present (true) only when the server matched an earlier dedup_key. */
+  duplicate?: true;
 }
 
 /**
@@ -68,10 +90,13 @@ export interface PostToWebhookFn {
     source: string;
     content: string;
     urgencyHint?: string;
+    link?: string;
+    dedupKey?: string;
   }): Promise<{
     signalId: string;
     channel: string;
     triage: TriageOutcome;
+    duplicate?: boolean;
   }>;
 }
 
@@ -100,6 +125,16 @@ export const pageUserToolDefinition = {
         type: 'string',
         description:
           "Where the page comes from, e.g. a job name. Default 'mcp'.",
+      },
+      link: {
+        type: 'string',
+        description:
+          'Optional absolute http(s) URL to the evidence (diff, test log, PR). Shown beside the telegram; the pager text never contains it.',
+      },
+      dedup_key: {
+        type: 'string',
+        description:
+          'Optional idempotency key. Re-sending the same key returns the original page and does not ring the pager again. Use it for retries.',
       },
     },
     required: ['summary'],
@@ -159,13 +194,15 @@ export async function handlePageUser(
   }
 
   // 3. POST to webhook with injected dependency
-  let result: { signalId: string; channel: string; triage: TriageOutcome };
+  let result: { signalId: string; channel: string; triage: TriageOutcome; duplicate?: boolean };
   try {
     result = await postToWebhook({
       url: webhookUrl,
       source: parsed.source,
       content: parsed.summary,
       urgencyHint: parsed.urgency_hint,
+      link: parsed.link,
+      dedupKey: parsed.dedup_key,
     });
   } catch (err) {
     // postToWebhook should return tool errors; propagate them
@@ -188,6 +225,9 @@ export async function handlePageUser(
     signal_id: result.signalId,
     channel: result.channel,
   };
+
+  if (parsed.link) toolResult.link = parsed.link;
+  if (result.duplicate === true) toolResult.duplicate = true;
 
   // Add hint and hint_agrees if hint was passed
   if (parsed.urgency_hint) {

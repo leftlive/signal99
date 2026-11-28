@@ -63,6 +63,18 @@ cd apps/web && npm install && npm run dev
 
 No API keys needed on Day 1. No LLM calls. Nothing deployed.
 
+## Kiro operator + duty handoff (spec 04)
+
+- `.kiro/agents/signal99-operator.json` and `signal99-worker.json`: a Kiro CLI v3 operator
+  that dispatches child sessions, reruns a failed check only if you delegated it, and pages
+  through `page_user` (one `200` when evidence is complete, one `404` when it needs you).
+- `.kiro/skills/signal99-duty-handoff/`: asks which sources to watch, when to page, and what
+  may be done on your behalf, then prints the one `init` command that grants exactly that.
+- `packages/duty`: the duty CLI that seals the contract, runs checks, plans pages, and writes
+  the evidence page that the telegram links to. ACK means "seen"; you still accept.
+
+Spec: `.kiro/specs/04-operator-handoff/`. Verification: [`SPEC04-VERIFICATION.md`](SPEC04-VERIFICATION.md).
+
 ## License
 
 MIT — see [LICENSE](LICENSE).

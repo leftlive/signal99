@@ -13,7 +13,7 @@
 
 - **Pager Unit**: the hardware-look display — dot-matrix LCD, urgency lamp,
   three physical keys (ACK / SNOOZE / LOG), EL LIGHT switch, POP OUT button.
-- **Telegram**: the paged text `<CODE> <40-CHAR UPPERCASE TEXT>`.
+- **Telegram**: the paged text `<CODE> <UPPERCASE TEXT>`, at most 40 characters including the code (steering `pager-protocol`).
 - **Noise Graveyard**: the list of DROPPED signals with their one-line
   reasons, plus the interception count.
 - **Logged list ("later")**: telegrams the operator archived with LOG for

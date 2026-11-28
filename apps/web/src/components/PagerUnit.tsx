@@ -1,4 +1,6 @@
 import React from "react";
+import { safeEvidenceHref } from "../lib/links";
+import { telegramDisplay } from "../lib/telegram";
 
 /**
  * Pager state machine states.
@@ -6,11 +8,13 @@ import React from "react";
 export type PagerState = "standby" | "ringing" | "snoozed" | "in-pip";
 
 /**
- * Telegram data: code (911/404/200/001) + 40-char uppercase text.
+ * Telegram data: code (911/404/200/001) + uppercase text; `<CODE> <TEXT>` is at most 40 chars.
  */
 export interface Telegram {
   code: "911" | "404" | "200" | "001";
-  text: string; // ≤40 chars, uppercase ASCII
+  text: string; // ≤36 chars, uppercase ASCII (code + space + text ≤ 40)
+  /** Optional evidence link, travels beside the text (spec 04, REQ-74). */
+  link?: string;
 }
 
 /**
@@ -51,7 +55,7 @@ const LAMP_LABELS: Record<string, string> = {
  * 
  * Displays:
  * - Silkscreen markings (MODEL S-99 / VHF 152.48MHz)
- * - Dot-matrix LCD (5×7 font, 40-char uppercase, with ghosting lag)
+ * - Dot-matrix LCD (5×7 font, telegram ≤40 chars incl. code, with ghosting lag)
  * - Urgency lamp (colored LED)
  * - EL LIGHT micro-switch (toggles backlight green ↔ amber)
  * - Three physical keys (ACK, SNOOZE, LOG)
@@ -102,10 +106,13 @@ export const PagerUnit = React.forwardRef<HTMLDivElement, PagerUnitProps>(
     const lampLabel = telegram ? LAMP_LABELS[telegram.code] : "—";
 
     // Dot-matrix text: either the telegram or standby message
-    const displayText =
-      telegram && pagerState !== "standby"
-        ? `${telegram.code} ${telegram.text}`
-        : "STANDBY // FOCUS FIREWALL ACTIVE";
+    // pager-protocol: the shown telegram is 5–40 chars including the code.
+    const shownTelegram =
+      telegram && pagerState !== "standby" ? telegramDisplay(telegram.code, telegram.text) : null;
+    const displayText = shownTelegram ?? "STANDBY // FOCUS FIREWALL ACTIVE";
+
+    // REQ-75: the LCD itself is the link to the evidence when one is attached.
+    const evidenceHref = shownTelegram && telegram ? safeEvidenceHref(telegram.link) : null;
 
     return (
       <div
@@ -160,7 +167,31 @@ export const PagerUnit = React.forwardRef<HTMLDivElement, PagerUnitProps>(
             fontWeight: 700,
           }}
         >
-          {displayText}
+          {evidenceHref ? (
+            <a
+              href={evidenceHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="pager-evidence-link"
+              title="Open the evidence for this telegram"
+              style={{ color: "inherit", textDecoration: "none", display: "block", width: "100%" }}
+            >
+              {displayText}
+              <span
+                style={{
+                  display: "block",
+                  marginTop: "8px",
+                  fontSize: "9px",
+                  letterSpacing: "0.1em",
+                  opacity: 0.7,
+                }}
+              >
+                [ EVIDENCE ]
+              </span>
+            </a>
+          ) : (
+            displayText
+          )}
         </div>
 
         {/* Urgency lamp and EL LIGHT switch row */}

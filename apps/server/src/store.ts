@@ -21,6 +21,10 @@ export type SignalRecord = {
   receivedAt: string;
   triage: TriageOutcome;
   urgencyHint?: string;
+  /** Optional evidence link shown beside the telegram (spec 04, REQ-74). */
+  link?: string;
+  /** Optional caller-supplied idempotency key (spec 04, REQ-77). */
+  dedupKey?: string;
 };
 
 export type ChannelState = {
@@ -34,6 +38,8 @@ export type ChannelState = {
   lastActiveAt: number;
   /** Timestamps of simulator runs for 2-runs/min rate limit */
   simulatorRuns: number[];
+  /** Signals still being triaged, keyed by dedup key (spec 04, REQ-77). */
+  pendingByDedupKey: Map<string, Promise<SignalRecord>>;
 };
 
 export const channels = new Map<string, ChannelState>();
@@ -50,6 +56,7 @@ export function getOrCreateChannel(channelId: string): ChannelState {
       createdAt: Date.now(),
       lastActiveAt: Date.now(),
       simulatorRuns: [],
+      pendingByDedupKey: new Map(),
     };
     channels.set(channelId, ch);
   }
@@ -66,6 +73,11 @@ export function storeSignal(ch: ChannelState, signal: SignalRecord): void {
     ch.signals.splice(0, ch.signals.length - MAX_SIGNALS_PER_CHANNEL);
   }
   touchChannel(ch);
+}
+
+/** Find a signal in the channel window by dedup key (spec 04, REQ-77). */
+export function findByDedupKey(ch: ChannelState, key: string): SignalRecord | undefined {
+  return ch.signals.find((s) => s.dedupKey === key);
 }
 
 export async function broadcast(ch: ChannelState, event: Record<string, unknown>): Promise<void> {

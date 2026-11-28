@@ -40,3 +40,16 @@ vite.config.*.timestamp-*
 *.tsbuildinfo
 coverage/
 demo/
+
+# local workspace
+_resources/*
+.env*
+!.env.example
+.claude/settings.local.json
+
+# spec 04 duty state, scratch workdirs, evidence (regenerable)
+.signal99/
+
+# Keep local demo captures out of the public repository
+docs/spec04-demo/*
+!docs/spec04-demo/README.md

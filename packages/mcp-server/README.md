@@ -113,6 +113,22 @@ If triage drops the message:
 }
 ```
 
+## Optional fields (spec 04)
+
+`page_user` and `POST /api/signal/:channelId` accept two optional fields.
+A call without them behaves exactly as before.
+
+| Field | Format | Effect |
+|---|---|---|
+| `link` | absolute `http(s)` URL, at most 2048 chars | Stored beside the telegram and sent in the SSE `signal` event. The pager LCD becomes a link to it. The pager text and the 40-char sanitizer do not change. Other schemes get `400`. |
+| `dedup_key` | `[A-Za-z0-9._:-]{1,128}` | When the channel already holds a signal with this key (or one is still being triaged), the server returns `202` with the original `id` and `triage`, `queued: false`, `duplicate: true`, and does not broadcast again. Use it for retries. |
+
+```sh
+curl -s -X POST http://localhost:8787/api/signal/demo \
+  -H 'content-type: application/json' \
+  -d '{"source":"ci","content":"Build green - deploy pipeline complete","link":"https://ci.example.com/runs/42","dedup_key":"ci:run-42"}'
+```
+
 ## Environment variables
 
 | Var | Required | Example | Notes |

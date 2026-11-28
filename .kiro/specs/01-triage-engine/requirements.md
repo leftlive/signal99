@@ -12,7 +12,7 @@
 - **Shift directive**: the operator's natural-language on-duty instruction
   for a channel (see `steering/pager-protocol.md`).
 - **Triage result**: `{decision: PASS|DROP, urgency_code, pager_text, reason}`.
-- **Telegram**: the final paged text `911 <40-CHAR UPPERCASE TEXT>`.
+- **Telegram**: the final paged text `911 <UPPERCASE TEXT>`, at most 40 characters including the code.
 
 ## Requirements
 
@@ -61,7 +61,9 @@
 - **REQ-11**: WHEN a triage returns PASS, THE SYSTEM SHALL pass `pager_text`
   through the hard sanitizer before broadcast: uppercase, strip all
   characters outside `[A-Z0-9 \-/:().]`, collapse whitespace, hard-truncate
-  to 40 characters (prefer cutting at the last space within 40 chars).
+  to 36 characters (prefer cutting at the last space within 36 chars), so
+  the whole telegram `<CODE> <TEXT>` is at most 40 characters (amended by
+  spec 04 review; steering `pager-protocol`).
   The sanitizer is a pure function with unit tests (see steering).
 - **REQ-12**: WHEN the sanitized text is empty, THE SYSTEM SHALL convert the
   decision to DROP with reason `empty-after-sanitize` and never broadcast
@@ -90,7 +92,7 @@
   `breach`) → PASS 911; blocked keywords (e.g. `waiting`, `approval`,
   `blocked`, `needs you`) → PASS 404; completion keywords (e.g. `done`,
   `success`, `deployed`, `green`) → PASS 200; everything else → DROP.
-  The fallback SHALL also produce a ≤40-char uppercase telegram from the
+  The fallback SHALL also produce an uppercase telegram (≤36-char text, ≤40 incl. code) from the
   signal content by the same sanitizer.
 - **REQ-17**: WHEN the fallback engine is active, THE SYSTEM SHALL surface
   it (health endpoint `mode` field and a `LOCAL FALLBACK` indicator the

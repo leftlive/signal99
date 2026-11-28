@@ -1,0 +1,67 @@
+{
+  "name": "signal99-worker",
+  "description": "SIGNAL-99 child task runner. Does one scoped coding task inside the task workdir named in its brief, runs the task's check once, and returns a structured report. Cannot page, cannot grant or use delegated permissions.",
+  "prompt": "file://./prompts/signal99-worker.md",
+  "model": "claude-sonnet-5.5",
+  "tools": [
+    "read",
+    "@signal99-duty-worker/duty_check",
+    "@signal99-duty-worker/duty_write"
+  ],
+  "permissions": {
+    "rules": [
+      {
+        "capability": "fs_read",
+        "effect": "allow"
+      },
+      {
+        "capability": "fs_read",
+        "match": [
+          ".signal99/duties/**",
+          ".signal99/evidence/**",
+          ".signal99/runs/**",
+          ".signal99/active.json",
+          "**/.signal99/duties/**",
+          "**/.signal99/evidence/**",
+          "**/.signal99/runs/**",
+          "**/.signal99/active.json"
+        ],
+        "effect": "deny"
+      },
+      {
+        "capability": "mcp",
+        "match": [
+          "signal99-duty-worker/duty_check",
+          "signal99-duty-worker/duty_write"
+        ],
+        "effect": "allow"
+      },
+      {
+        "capability": "mcp",
+        "match": [
+          "signal99-duty-operator/*",
+          "signal99-mcp/*"
+        ],
+        "effect": "deny"
+      },
+      {
+        "capability": "shell",
+        "effect": "deny"
+      },
+      {
+        "capability": "fs_write",
+        "effect": "deny"
+      }
+    ]
+  },
+  "mcpServers": {
+    "signal99-duty-worker": {
+      "command": "node",
+      "args": [
+        "packages/duty/dist/mcp.js",
+        "--role",
+        "worker"
+      ]
+    }
+  }
+}

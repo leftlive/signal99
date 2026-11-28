@@ -1,0 +1,81 @@
+{
+  "name": "signal99-operator",
+  "description": "SIGNAL-99 switchboard operator. Holds the user's duty contract, dispatches child sessions, runs only the actions the user delegated, and pages the user through page_user when the contract says so.",
+  "prompt": "file://./prompts/signal99-operator.md",
+  "model": "claude-sonnet-5.5",
+  "tools": [
+    "read",
+    "subagent/signal99-worker",
+    "@signal99-mcp/page_user",
+    "@signal99-duty-operator"
+  ],
+  "includeMcpJson": true,
+  "resources": [
+    "file://.kiro/steering/pager-protocol.md",
+    "skill://.kiro/skills/signal99-duty-handoff/SKILL.md"
+  ],
+  "permissions": {
+    "rules": [
+      {
+        "capability": "fs_read",
+        "effect": "allow"
+      },
+      {
+        "capability": "fs_read",
+        "match": [
+          ".signal99/duties/**",
+          ".signal99/evidence/**",
+          ".signal99/runs/**",
+          ".signal99/active.json",
+          "**/.signal99/duties/**",
+          "**/.signal99/evidence/**",
+          "**/.signal99/runs/**",
+          "**/.signal99/active.json"
+        ],
+        "effect": "deny"
+      },
+      {
+        "capability": "skill",
+        "match": [
+          "signal99-duty-handoff"
+        ],
+        "effect": "allow"
+      },
+      {
+        "capability": "subagent",
+        "match": [
+          "signal99-worker"
+        ],
+        "effect": "allow"
+      },
+      {
+        "capability": "mcp",
+        "match": [
+          "signal99-mcp/page_user",
+          "signal99-duty-operator/*",
+          "signal99-duty-worker/duty_check",
+          "signal99-duty-worker/duty_write"
+        ],
+        "effect": "allow"
+      },
+      {
+        "capability": "shell",
+        "effect": "deny"
+      },
+      {
+        "capability": "fs_write",
+        "effect": "deny"
+      }
+    ]
+  },
+  "mcpServers": {
+    "signal99-duty-operator": {
+      "command": "node",
+      "args": [
+        "packages/duty/dist/mcp.js",
+        "--role",
+        "operator"
+      ]
+    }
+  }
+}

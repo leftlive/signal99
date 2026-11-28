@@ -1,0 +1,21 @@
+{
+  "name": "signal99-duty",
+  "description": "signal99-duty \u2014 duty contract, delegated check reruns, page plans, and evidence pages for the SIGNAL-99 Kiro operator (spec 04).",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "signal99-duty": "dist/cli.js",
+    "signal99-duty-mcp": "dist/mcp.js"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0",
+    "vitest": "^5.1.2"
+  },
+  "scripts": {
+    "build": "tsc",
+    "test": "vitest run src",
+    "typecheck": "tsc --noEmit"
+  }
+}

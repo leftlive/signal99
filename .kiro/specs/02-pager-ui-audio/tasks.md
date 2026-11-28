@@ -13,7 +13,7 @@
       pattern table (frequencies/durations) without a browser.
       — _REQ-32, REQ-33_
 - [x] 2. Build the Pager Unit component (`components/PagerUnit.tsx`) as a
-      pure view of `{telegram, pagerState}`: dot-matrix LCD (code + 40-char
+      pure view of `{telegram, pagerState}`: dot-matrix LCD (code + text, ≤40 chars total incl. code;
       text, ghosting lag), urgency lamp per code, silkscreen markings
       (`MODEL S-99 / VHF 152.48MHz`), signal LED, EL LIGHT switch
       (green/amber backlight), standby text when idle. No state of its own.

@@ -19,10 +19,24 @@
 - Per channel: last **50** signal records, then oldest evicted.
 - Channels with **no activity for 6 hours are garbage-collected**.
 - A channel record holds: `channelId`, current shift directive (string),
-  `active` flag, `signals[]` (max 50), `createdAt`, `lastActiveAt`.
+  `active` flag, `signals[]` (max 50), `createdAt`, `lastActiveAt`, plus
+  runtime-only fields: `clients` (live SSE subscribers), `simulatorRuns`
+  (rate-limit timestamps) and `pendingByDedupKey` (signals still being
+  triaged, spec 04). A signal record holds `id`, `channelId`, `source`,
+  `sender`, `content`, `receivedAt`, `triage`, and the optional
+  `urgencyHint`, `link` and `dedupKey`.
 - No persistence across restarts in v1. A restart loses channels; the
   frontend must regenerate/re-read its `channelId` from local storage and
   re-establish the stream.
+- **Exception, duty state (spec 04).** The `signal99-duty` CLI keeps duty
+  contracts, HMAC-chained ledgers (updated under a per-duty lock),
+  baselines, evidence, the work lease (`active.json`), and the leased duty's
+  workdir (`.signal99/active-work`, the only agent-writable duty path) as local files in
+  `.signal99/` (git-ignored; `SIGNAL99_DUTY_DIR` moves it). Its ledger key
+  is in `~/.signal99/duty.key` (mode 600). The server never writes these
+  files. It only serves `evidence/<channelId>/<dutyId>/` read-only when
+  `SIGNAL99_EVIDENCE_DIR` is set. Duty state therefore survives a server
+  restart; channel state and dedup keys still do not.
 
 ## SSE (one-way pipe)
 
@@ -49,9 +63,15 @@
 ## API discipline
 
 - All API routes under `/api/`. JSON in, JSON out (except the SSE stream).
-- `POST /api/signal/:channelId` accepts `{source, sender?, content}` and
-  nothing else from the caller. The server assigns `id`, timestamps, and
-  the triage result.
+- `POST /api/signal/:channelId` accepts `{source, sender?, content,
+  urgency_hint?, link?, dedup_key?}` and nothing else from the caller.
+  `urgency_hint` is advisory (spec 03). `link` is an absolute http(s) URL
+  and may point at `/evidence/` only under the same channel. `dedup_key`
+  makes retries return the original signal (spec 04). The server assigns
+  `id`, timestamps, and the triage result.
+- `GET /evidence/:channelId/:dutyId/[file]` (spec 04) is the only non-API
+  route besides the static frontend. It is off unless
+  `SIGNAL99_EVIDENCE_DIR` is set and is scoped to the duty's channel.
 - Rate limit: **30 signals/minute per IP** for the live signal endpoint;
   the Chaos Simulator is capped at **2 full runs/minute per channel**
   (Day 2–3). Limits return HTTP 429 with a JSON body, never a dropped
@@ -62,11 +82,12 @@
 ## Code rules
 
 - TypeScript strict mode in both apps. No `any` in the triage/sanitizer path.
-- The 40-char sanitizer is a **pure function with unit tests** — it must be
+- The sanitizer (telegram ≤40 chars including the code, so text ≤36) is a **pure function with unit tests** — it must be
   testable without a server, a network, or an LLM.
 - No `console.log` of message contents in production paths (signal content
   may contain secrets pasted by users; logs keep ids + decisions only).
-- Monorepo workspaces: `apps/web`, `apps/server`, `packages/mcp-server`.
+- Monorepo workspaces: `apps/web`, `apps/server`, `packages/mcp-server`,
+  `packages/duty` (spec 04 duty CLI; no runtime dependencies).
   Shared protocol types (telegram, triage result) live in `apps/server/src`
   on Day 1 and move to a shared package only if a second consumer needs
   them before Day 6.

@@ -56,6 +56,7 @@ type SignalRecord = {
   content: string;
   receivedAt: string;
   triage: TriageStub;
+  link?: string;
 };
 
 type ConnStatus = "connecting" | "open" | "error" | "closed";
@@ -181,6 +182,7 @@ export default function App() {
         const telegram: Telegram = {
           code: data.signal.triage.urgency_code as "911" | "404" | "200" | "001",
           text: data.signal.triage.pager_text,
+          link: data.signal.link,
         };
         setCurrentTelegram(telegram);
         setPagerState("ringing");
@@ -251,7 +253,9 @@ export default function App() {
       receivedAt: s.receivedAt,
     }));
 
-  // ACK: stop beeper, fade backlight after 5s, mark read, return to standby
+  // ACK: stop beeper, fade backlight after 5s, mark read, return to standby.
+  // Spec 04 REQ-79: ACK means "seen" only. It never calls the server and
+  // never accepts a duty; acceptance happens in the PR or the duty CLI.
   function handleAck() {
     audio.click();
     // Clear any pending snooze timer

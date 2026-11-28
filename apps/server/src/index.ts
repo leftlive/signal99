@@ -3,7 +3,7 @@
 // No LLM, no keys, no deploy on Day 1. See .kiro/specs/01-triage-engine/.
 
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
@@ -20,7 +20,9 @@ import {
   touchChannel,
   type SignalRecord,
 } from "./store.js";
-import { getLlmApiKey, triage, applyHardSanitizer, type TriageOutcome } from "./triage.js";
+import { getLlmApiKey, triage, applyHardSanitizer } from "./triage.js";
+import { ingestSignal } from "./signal-ingest.js";
+import { mountEvidence } from "./evidence-route.js";
 
 const VERSION = "0.1.0";
 const PORT = Number(process.env.PORT ?? 8787);
@@ -121,47 +123,9 @@ app.post("/api/signal/:channelId", async (c) => {
   } catch {
     return c.json({ error: "invalid_json", message: "Body must be valid JSON." }, 400);
   }
-  const b = body as Record<string, unknown>;
-  if (typeof b.source !== "string" || b.source.trim() === "") {
-    return c.json({ error: "bad_request", message: "`source` (string) is required." }, 400);
-  }
-  if (typeof b.content !== "string" || b.content.trim() === "") {
-    return c.json({ error: "bad_request", message: "`content` (string) is required." }, 400);
-  }
-  if (typeof b.sender !== "undefined" && typeof b.sender !== "string") {
-    return c.json({ error: "bad_request", message: "`sender` must be a string." }, 400);
-  }
-
-  // Extract and validate optional urgency_hint (never a 400, silently ignored if invalid)
-  const validCodes = ["911", "404", "200", "001"];
-  const urgencyHint = typeof b.urgency_hint === "string" && validCodes.includes(b.urgency_hint)
-    ? (b.urgency_hint as string)
-    : undefined;
-
-  const ch = getOrCreateChannel(channelId);
-  signalCounter += 1;
-  const sigId = `sig_${Date.now().toString(36)}_${signalCounter}`;
-
-  // Real triage pipeline: LLM → Zod validate → hard sanitizer (REQ-06, REQ-08, REQ-11)
-  const t0 = Date.now();
-  let outcome: TriageOutcome = await triage(ch.directive, b.content as string);
-  outcome = applyHardSanitizer(outcome);
-  // REQ-21: log id + decision + timing only, never full content
-  console.log(`[triage] ${sigId} ${outcome.decision} ${outcome.urgency_code} mode=${outcome.mode} ${Date.now()-t0}ms`);
-
-  const signal: SignalRecord = {
-    id: sigId,
-    channelId,
-    source: b.source as string,
-    sender: (b.sender as string | undefined) ?? null,
-    content: b.content as string,
-    receivedAt: new Date().toISOString(),
-    triage: outcome,
-    urgencyHint,
-  };
-  storeSignal(ch, signal);
-  await broadcast(ch, { type: "signal", signal, mode: outcome.mode });
-  return c.json({ id: signal.id, channelId, queued: true, triage: outcome }, 202);
+  // Validation, dedup (spec 04 REQ-77), triage, store, broadcast.
+  const result = await ingestSignal(channelId, body);
+  return c.json(result.body, result.status);
 });
 
 // ---------------------------------------------------------------- rules (shift directive)
@@ -271,6 +235,16 @@ app.post("/api/simulate/:channelId", async (c) => {
 
   return c.json({ id: `sim_${Date.now()}`, channelId, queued: true }, 202);
 });
+
+// ---------------------------------------------------------------- duty evidence (spec 04, REQ-76, REQ-82)
+// Off unless SIGNAL99_EVIDENCE_DIR is set. Read-only files written by the
+// signal99-duty CLI, served only under the duty's own channel
+// (/evidence/:channelId/:dutyId/). See evidence-route.ts.
+const evidenceDir = process.env.SIGNAL99_EVIDENCE_DIR;
+if (evidenceDir) {
+  mountEvidence(app, resolve(evidenceDir));
+  console.log(`[evidence] serving ${resolve(evidenceDir)} at /evidence/:channelId/:dutyId/`);
+}
 
 // ---------------------------------------------------------------- static frontend (Day 7 deploy path)
 const webDist = join(fileURLToPath(new URL(".", import.meta.url)), "..", "..", "web", "dist");

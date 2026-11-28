@@ -158,13 +158,14 @@ describe('Signal endpoint: triage response and urgency_hint handling', () => {
     expect(signal.urgencyHint).toBeUndefined();
   });
 
-  it('triage object is properly sanitized (pager_text <= 40 chars uppercase ASCII)', async () => {
+  it('triage object is properly sanitized (pager_text <= 36 chars, telegram <= 40, uppercase ASCII)', async () => {
     const ch = getOrCreateChannel('test-ch-sanitize');
     const outcome = await triage(ch.directive, 'This is a very long message that should be truncated by the sanitizer');
     const sanitized = applyHardSanitizer(outcome);
 
     if (sanitized.decision === 'PASS') {
-      expect(sanitized.pager_text.length).toBeLessThanOrEqual(40);
+      expect(sanitized.pager_text.length).toBeLessThanOrEqual(36);
+      expect(`${sanitized.urgency_code} ${sanitized.pager_text}`.length).toBeLessThanOrEqual(40);
       expect(/^[A-Z0-9\s\-/:().]*$/.test(sanitized.pager_text)).toBe(true);
     }
   });

@@ -7,7 +7,7 @@ import { PostToWebhookFn, TriageOutcome, WebhookResponse } from './page-user.js'
  * On 202, extracts signal_id, channel, and triage from response body.
  */
 export const postToWebhook: PostToWebhookFn = async (params) => {
-  const { url, source, content, urgencyHint } = params;
+  const { url, source, content, urgencyHint, link, dedupKey } = params;
 
   // Build request body
   const body: Record<string, unknown> = {
@@ -17,6 +17,13 @@ export const postToWebhook: PostToWebhookFn = async (params) => {
   };
   if (urgencyHint) {
     body.urgency_hint = urgencyHint;
+  }
+  // Spec 04: additive optional fields, omitted when absent (REQ-78).
+  if (link) {
+    body.link = link;
+  }
+  if (dedupKey) {
+    body.dedup_key = dedupKey;
   }
 
   // Create AbortController with 5s timeout
@@ -92,6 +99,7 @@ export const postToWebhook: PostToWebhookFn = async (params) => {
         signalId: json.id,
         channel: json.channelId,
         triage: json.triage,
+        ...(json.duplicate === true ? { duplicate: true } : {}),
       };
     }
 
@@ -101,6 +109,7 @@ export const postToWebhook: PostToWebhookFn = async (params) => {
       signalId: json.id,
       channel: json.channelId,
       triage: json.triage,
+      ...(json.duplicate === true ? { duplicate: true } : {}),
     };
   } catch (err) {
     clearTimeout(timeoutId);

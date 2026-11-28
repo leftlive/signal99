@@ -1,15 +1,25 @@
 /**
- * Hard sanitizer for the 40-character pager telegram.
+ * Hard sanitizer for the pager telegram `<CODE> <TEXT>` (40 chars total).
  * Pure function — no I/O, no side-effects. Unit-tested.
  * Implements the SIGNAL-99 pager protocol.
  *   1. Uppercase.
  *   2. Strip everything outside [A-Z0-9 -/:().].
  *   3. Collapse whitespace runs to a single space; trim.
- *   4. Truncate to 40 chars, preferring the last space within 40.
+ *   4. Truncate to 36 chars (40 minus code + space), preferring the last space.
  *   5. Empty result -> { ok: false, reason: empty-after-sanitize }.
  */
 
-export const PAGER_MAX_LEN = 40;
+/** Whole telegram `<CODE> <TEXT>` limit (steering pager-protocol). */
+export const TELEGRAM_MAX_LEN = 40;
+/** 3-digit urgency code + one space. */
+export const CODE_PREFIX_LEN = 4;
+/** PAGER_TEXT limit: 36. */
+export const PAGER_MAX_LEN = TELEGRAM_MAX_LEN - CODE_PREFIX_LEN;
+
+/** The exact string the LCD shows. */
+export function formatTelegram(code: string, text: string): string {
+  return `${code} ${text}`;
+}
 
 export type SanitizeOk = { ok: true; text: string };
 export type SanitizeDrop = { ok: false; reason: "empty-after-sanitize" };

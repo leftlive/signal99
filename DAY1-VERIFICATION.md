@@ -122,7 +122,7 @@ After `apps/web/dist` existed, the server was restarted; it detected the
 build and now serves it:
 
 ```sh
-[static] serving /home/hatch/workspace/signal99/apps/web/dist
+[static] serving apps/web/dist
 [signal99] server listening on http://localhost:8787 (mode=local-fallback)
 
 $ curl -s http://localhost:8787/ | head -c 300

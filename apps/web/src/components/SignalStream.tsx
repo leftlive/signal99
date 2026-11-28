@@ -1,4 +1,5 @@
 import React from "react";
+import { safeEvidenceHref } from "../lib/links";
 
 type TriageStub = {
   decision: string;
@@ -16,6 +17,7 @@ type SignalRecord = {
   content: string;
   receivedAt: string;
   triage: TriageStub;
+  link?: string;
 };
 
 export interface SignalStreamProps {
@@ -85,6 +87,19 @@ export const SignalStream: React.FC<SignalStreamProps> = ({ signals }) => {
               <div className="text-[0.7rem]">
                 reason: <span className="text-[#E6E8EC]">{signal.triage.reason}</span>
               </div>
+              {safeEvidenceHref(signal.link) && (
+                <div className="text-[0.7rem]">
+                  evidence:{" "}
+                  <a
+                    href={safeEvidenceHref(signal.link)!}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="break-all text-[#E6E8EC] underline decoration-[#6B7280]"
+                  >
+                    {signal.link}
+                  </a>
+                </div>
+              )}
               <div className="mt-1 flex justify-between text-[0.65rem]">
                 <span>
                   source: <span className="text-[#E6E8EC]">{signal.source}</span>

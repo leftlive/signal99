@@ -26,7 +26,7 @@ function buildSystemPrompt(d: string): string {
     "SHIFT DIRECTIVE: " + d,
     "",
     "Reply ONLY with JSON (no markdown):",
-    JSON.stringify({decision:"PASS or DROP",urgency_code:"911|404|200|001",pager_text:"max 40 chars uppercase ASCII",reason:"one sentence"}),
+    JSON.stringify({decision:"PASS or DROP",urgency_code:"911|404|200|001",pager_text:"max 36 chars uppercase ASCII (the code + space take the other 4 of 40)",reason:"one sentence"}),
     "",
     "911=fatal/prod-down 404=blocked/needs-human 200=milestone-done 001=high-priority.",
     "If unsure DROP. urgency_code must always be one of the four values.",

@@ -108,7 +108,7 @@ intervals. Rate limit: 2 full runs/minute/channel (REQ-19).
 - `decision`: `"PASS"` | `"DROP"` (required).
 - `urgency_code`: `"911"` | `"404"` | `"200"` | `"001"` (required when PASS;
   ignored when DROP).
-- `pager_text`: ≤40 chars, uppercase ASCII (LLM is instructed to comply;
+- `pager_text`: ≤36 chars (telegram ≤40 incl. code), uppercase ASCII (LLM is instructed to comply;
   the server sanitizer enforces it regardless).
 - `reason`: one sentence (required, shown in the Noise Graveyard).
 
@@ -144,7 +144,7 @@ test against them):
   `finished`.
 - Highest-weight match wins; ties prefer the more urgent code
   (911 > 404 > 200); no match → DROP.
-- Telegram: first 40 chars of the sanitized content (same sanitizer).
+- Telegram: first 36 chars of the sanitized content (same sanitizer), so `<CODE> <TEXT>` ≤ 40.
 
 ## Rate limiting
 
