@@ -6,10 +6,11 @@
   "tools": [
     "read",
     "subagent/signal99-worker",
+    "@signal99-duty-operator",
     "@signal99-mcp/page_user",
-    "@signal99-duty-operator"
+    "@signal99-mcp/check_page"
   ],
-  "includeMcpJson": true,
+  "includeMcpJson": false,
   "resources": [
     "file://.kiro/steering/pager-protocol.md",
     "skill://.kiro/skills/signal99-duty-handoff/SKILL.md"
@@ -51,10 +52,11 @@
       {
         "capability": "mcp",
         "match": [
-          "signal99-mcp/page_user",
           "signal99-duty-operator/*",
           "signal99-duty-worker/duty_check",
-          "signal99-duty-worker/duty_write"
+          "signal99-duty-worker/duty_write",
+          "signal99-mcp/page_user",
+          "signal99-mcp/check_page"
         ],
         "effect": "allow"
       },
@@ -69,6 +71,14 @@
     ]
   },
   "mcpServers": {
+    "signal99-mcp": {
+      "command": "node",
+      "args": [
+        "packages/mcp-server/dist/index.js",
+        "--presence",
+        "operator"
+      ]
+    },
     "signal99-duty-operator": {
       "command": "node",
       "args": [
@@ -77,5 +87,27 @@
         "operator"
       ]
     }
-  }
+  },
+  "hooks": [
+    {
+      "name": "worker-stop",
+      "trigger": "SubagentStop",
+      "matcher": "signal99-worker",
+      "action": {
+        "type": "command",
+        "command": "node scripts/hooks/worker-stop.mjs"
+      },
+      "timeout": 30
+    },
+    {
+      "name": "pre-page-verify",
+      "trigger": "PreToolUse",
+      "matcher": "@signal99-mcp/page_user",
+      "action": {
+        "type": "command",
+        "command": "node scripts/hooks/pre-page.mjs"
+      },
+      "timeout": 150
+    }
+  ]
 }

@@ -10,6 +10,27 @@ own words, then turn it into one `init` command whose flags show every
 grant. The user runs or approves that command. Nothing is granted until
 then.
 
+## Reuse saved settings first
+
+Call `duty_profile`. If `saved` is true, show the user the saved settings
+in one short list (sources, page when ready, page when blocked,
+delegations, channel) and ask: "Reuse these?" Then:
+
+- **Yes, unchanged**: produce the `init` command with `--profile` and no
+  other setting flags.
+- **One-sentence timing change** (e.g. "this time only page me at end of
+  shift"): add just `--page-ready` / `--page-blocked` to the `--profile`
+  command. Timing changes need no extra confirmation.
+- **Anything that widens what may be done on their behalf** (a larger
+  rerun count, a new delegation): repeat the exact widening back, and only
+  after the user explicitly confirms it add `--delegate …` and
+  `--confirm-widen`. Never add `--confirm-widen` on your own.
+- **No**: ask the three questions below.
+
+To change ring timing of a duty that is already running, give the user
+`node packages/duty/dist/cli.js adjust --duty <duty> --page-ready <when>`
+(or `--page-blocked`). It cannot change delegations.
+
 ## Ask these three questions
 
 Ask all three in one message. Use the user's language. Offer the
@@ -60,8 +81,12 @@ node packages/duty/dist/cli.js init \
   --page-blocked <immediately|end-of-shift|never> \
   [--delegate rerun-check=<N>] \
   --evidence-base http://localhost:8799/evidence \
-  [--review-url <PR URL>]
+  [--review-url <PR URL>] \
+  [--save-profile]
 ```
+
+Add `--save-profile` when the user wants these settings remembered for the
+next handoff in this project.
 
 The check runs in a sandbox. `check.mjs` and `test/` are pinned from the
 copy taken at `init`, so run `prepare` before `init`. Leave out `--delegate`

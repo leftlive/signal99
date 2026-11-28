@@ -148,6 +148,12 @@ export type LedgerEntry = { seq: number; at: string; prev: string } & (
   | { type: "dispatch"; by?: string; lease?: number; op?: string }
   | { type: "release"; by?: string; lease?: number; op?: string }
   | { type: "write"; path: string; bytes: number; sha: string; lease: number; by?: string }
+  /** Spec 05 REQ-104: from the operator's SubagentStop hook. */
+  | { type: "worker-stop"; agent: string; session: string; reportSha: string; status: string; lease?: number }
+  /** Spec 05 REQ-105: pre-page verification; never counts as an attempt. */
+  | { type: "verify"; exitCode: number; diffSha: string; matchesLatest: boolean; log: string; by?: string; session?: string }
+  /** Spec 05 REQ-103a: human ring-timing adjustment. */
+  | { type: "adjust"; page: { ready?: string; blocked?: string }; note?: string }
   /** Reserved before the check runs (REQ-86); an unmatched one is an interrupted attempt. */
   | { type: "check-start"; kind: "initial" | "rerun"; attempt: number; by?: string; lease?: number }
 );
@@ -172,6 +178,11 @@ function ledgerKey(): Buffer {
     writeFileSync(f, randomBytes(32).toString("hex") + "\n", { mode: 0o600, flag: "wx" });
   }
   return Buffer.from(readFileSync(f, "utf8").trim(), "hex");
+}
+
+/** HMAC with the ledger key (also used for the duty profile, spec 05). */
+export function hmac(text: string): string {
+  return mac(ledgerKey(), text);
 }
 
 function mac(key: Buffer, text: string): string {

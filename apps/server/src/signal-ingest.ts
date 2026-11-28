@@ -10,8 +10,9 @@ import {
   storeSignal,
   type SignalRecord,
 } from "./store.js";
-import { applyHardSanitizer, triage, type TriageOutcome } from "./triage.js";
+import { aiStatus, applyHardSanitizer, effectiveMode, triage, type TriageOutcome } from "./triage.js";
 import { evidenceLinkChannelOk } from "./evidence-route.js";
+import { createPage } from "./pages.js";
 
 const VALID_CODES = ["911", "404", "200", "001"];
 
@@ -126,7 +127,10 @@ export async function ingestSignal(channelId: string, body: unknown): Promise<In
     if (link.link) signal.link = link.link;
     if (dedup.key) signal.dedupKey = dedup.key;
     storeSignal(ch, signal);
-    await broadcast(ch, { type: "signal", signal, mode: outcome.mode });
+    // Spec 05 REQ-90: a PASS signal becomes a page, pending until resolved.
+    const page = createPage(signal);
+    // REQ-107: carry current health so a live console updates its badge without polling.
+    await broadcast(ch, { type: "signal", signal, mode: outcome.mode, health: { mode: effectiveMode(), ai: aiStatus() }, ...(page ? { page } : {}) });
     return signal;
   })();
 

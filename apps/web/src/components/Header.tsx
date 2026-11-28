@@ -2,7 +2,9 @@ import React from "react";
 
 export interface HeaderProps {
   channelId: string;
-  mode: string; // "llm" or "local-fallback"
+  mode: string; // "llm" or "local-fallback" (SSE init; fallback only)
+  /** Spec 05 REQ-107: /api/health, authoritative for the badge. */
+  health?: { mode: string; ai?: { configured: boolean; lastOutcome: string } } | null;
   status: "connecting" | "open" | "error" | "closed";
   lastBeat: string | null;
   soundOn: boolean;
@@ -21,9 +23,20 @@ export interface HeaderProps {
  * Before first user gesture, shows "sound off until first click" hint.
  * POP OUT button is disabled with inline note if Document PiP is unsupported.
  */
+/** REQ-107: AI only when health says llm and the last AI call did not fall back. */
+export function triageBadge(
+  health: { mode: string; ai?: { configured: boolean; lastOutcome: string } } | null,
+  sseMode: string,
+): "AI" | "RULE" | "AI ERR" {
+  const mode = health?.mode ?? sseMode;
+  if (health?.ai?.configured && health.ai.lastOutcome === "fallback") return "AI ERR";
+  return mode === "llm" ? "AI" : "RULE";
+}
+
 export function Header({
   channelId,
   mode,
+  health,
   status,
   lastBeat,
   soundOn,
@@ -41,7 +54,7 @@ export function Header({
         : "bg-[#EF4444]";
 
   // Mode badge text
-  const modeBadge = mode === "llm" ? "LLM" : "LOCAL FALLBACK";
+  const modeBadge = triageBadge(health ?? null, mode);
 
   return (
     <header className="flex items-center justify-between border-b border-[#22252A] px-6 py-3">
@@ -50,7 +63,7 @@ export function Header({
         <h1 className="text-lg font-bold tracking-widest">SIGNAL-99</h1>
         <span className="font-mono text-xs text-[#6B7280]">
           AI PAGING DESK · CH {channelId.toUpperCase()} ·{" "}
-          <span className="text-[#E6E8EC]">{modeBadge}</span>
+          <span className="text-[#E6E8EC]" data-testid="triage-badge">{modeBadge}</span>
         </span>
       </div>
 

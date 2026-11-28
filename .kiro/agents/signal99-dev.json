@@ -1,0 +1,63 @@
+{
+  "name": "signal99-dev",
+  "description": "SIGNAL-99 development profile (not for duty work). Same as a normal coding session, plus a Stop hook that runs the fixed quick regression after each turn. Never pages.",
+  "prompt": "You are a coding assistant working on the SIGNAL-99 repository. Follow the steering files. Do not call page_user.",
+  "model": "claude-sonnet-5.5",
+  "tools": [
+    "read",
+    "write",
+    "shell"
+  ],
+  "includeMcpJson": false,
+  "hooks": [
+    {
+      "name": "signal99-dev-regress-on-stop",
+      "trigger": "Stop",
+      "action": {
+        "type": "command",
+        "command": "node scripts/hooks/dev-regress.mjs"
+      },
+      "timeout": 180
+    }
+  ],
+  "permissions": {
+    "rules": [
+      {
+        "capability": "fs_read",
+        "effect": "allow"
+      },
+      {
+        "capability": "fs_write",
+        "match": [
+          "apps/**",
+          "packages/**",
+          "scripts/**",
+          "docs/**"
+        ],
+        "effect": "allow"
+      },
+      {
+        "capability": "fs_write",
+        "match": [
+          ".signal99/**",
+          "**/.signal99/**"
+        ],
+        "effect": "deny"
+      },
+      {
+        "capability": "shell",
+        "match": [
+          "git status*",
+          "git diff*",
+          "ls*",
+          "cat *"
+        ],
+        "effect": "allow"
+      },
+      {
+        "capability": "mcp",
+        "effect": "deny"
+      }
+    ]
+  }
+}

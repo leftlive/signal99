@@ -19,6 +19,22 @@ const TriageResultSchema = z.object({
   reason: z.string().min(1),
 });
 const GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent";
+/**
+ * SIGNAL99_GEMINI_ENDPOINT points the model call at a controlled mock
+ * (browser tests, no real key). Loopback only, so a misconfiguration cannot
+ * send a real key to an arbitrary host.
+ */
+export function geminiEndpoint(env: NodeJS.ProcessEnv = process.env): string {
+  const o = env.SIGNAL99_GEMINI_ENDPOINT;
+  if (!o) return GEMINI_ENDPOINT;
+  try {
+    const u = new URL(o);
+    if (u.protocol === "http:" && (u.hostname === "127.0.0.1" || u.hostname === "localhost")) return u.toString();
+  } catch {
+    /* fall through */
+  }
+  throw new Error("SIGNAL99_GEMINI_ENDPOINT must be an http://127.0.0.1 or http://localhost URL");
+}
 
 function buildSystemPrompt(d: string): string {
   return [
@@ -33,7 +49,7 @@ function buildSystemPrompt(d: string): string {
   ].join("\n");
 }
 async function callGemini(k: string, d: string, c: string): Promise<TriageResult> {
-  const url = GEMINI_ENDPOINT + "?key=" + encodeURIComponent(k);  const payload = { system_instruction:{parts:[{text:buildSystemPrompt(d)}]}, contents:[{parts:[{text:"Signal: "+c}]}], generationConfig:{responseMimeType:"application/json",temperature:0.1,maxOutputTokens:200} };
+  const url = geminiEndpoint() + "?key=" + encodeURIComponent(k);  const payload = { system_instruction:{parts:[{text:buildSystemPrompt(d)}]}, contents:[{parts:[{text:"Signal: "+c}]}], generationConfig:{responseMimeType:"application/json",temperature:0.1,maxOutputTokens:200} };
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 4000);
   let res: Response;
@@ -89,16 +105,45 @@ export function getLlmApiKey(): string | null {
   return process.env["GEMINI_API_KEY"] ?? null;
 }
 
+// Spec 05 REQ-107: what the last AI attempt did, for an honest header badge.
+// Holds no content and no credential.
+export type AiStatus = { configured: boolean; lastOutcome: "none" | "ok" | "fallback"; lastError?: "timeout" | "http" | "parse" };
+let aiLast: Omit<AiStatus, "configured"> = { lastOutcome: "none" };
+export function aiStatus(): AiStatus {
+  return { configured: getLlmApiKey() !== null, ...aiLast };
+}
+export function _resetAiStatus(): void {
+  aiLast = { lastOutcome: "none" };
+}
+
+export type GeminiCall = (k: string, d: string, c: string) => Promise<TriageResult>;
+let gemini: GeminiCall = callGemini;
+/** Test hook: replace the model call (no network in tests). */
+export function _setGemini(fn: GeminiCall | null): void {
+  gemini = fn ?? callGemini;
+}
+
 export async function triage(directive:string,content:string):Promise<TriageOutcome>{
   const apiKey=getLlmApiKey();
   if(apiKey){
     try{
-      const r=await callGemini(apiKey,directive,content);
+      const r=await gemini(apiKey,directive,content);
+      aiLast = { lastOutcome: "ok" };
       return {...r,mode:"llm" as const};
-    }catch{ /* timeout/5xx/bad JSON: fall through */ }
+    }catch(err){
+      /* timeout/5xx/bad JSON: fall through */
+      const m = err instanceof Error ? err.message : "";
+      aiLast = { lastOutcome: "fallback", lastError: /abort/i.test(m) || (err as Error)?.name === "AbortError" ? "timeout" : /HTTP/.test(m) ? "http" : "parse" };
+    }
   }
   const r=localFallback(directive,content);
   return {...r,mode:"local-fallback" as const};
+}
+
+/** REQ-107: the mode the header must show. */
+export function effectiveMode(): "llm" | "local-fallback" {
+  const s = aiStatus();
+  return s.configured && s.lastOutcome !== "fallback" ? "llm" : "local-fallback";
 }
 
 export function applyHardSanitizer(result:TriageOutcome):TriageOutcome{

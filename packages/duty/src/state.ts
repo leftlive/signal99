@@ -59,6 +59,18 @@ export type DutyStatus = {
   next: string[];
 };
 
+/** REQ-103a: contract page rules plus human adjustments, in ledger order. */
+export function effectivePage(c: Contract, ledger: LedgerEntry[]): Contract["page"] {
+  const page = { ...c.page };
+  for (const e of ledger) {
+    if (e.type !== "adjust") continue;
+    const a = (e as { page: { ready?: string; blocked?: string } }).page;
+    if (a.ready) page.ready = a.ready as Contract["page"]["ready"];
+    if (a.blocked) page.blocked = a.blocked as Contract["page"]["blocked"];
+  }
+  return page;
+}
+
 export function deriveStatus(c: Contract, ledger: LedgerEntry[], diff: WorkdirDiff): DutyStatus {
   const checks = effectiveChecks(ledger);
   const latest = checks.at(-1);
@@ -103,7 +115,7 @@ export function deriveStatus(c: Contract, ledger: LedgerEntry[], diff: WorkdirDi
     attempts: checks.map(({ attempt, kind, exitCode, timedOut, diffSha, log }) => ({ attempt, kind, exitCode, timedOut, diffSha, log })),
     rerun: { max, used, remaining: Math.max(0, max - used) },
     blocked: state === "blocked" && lastBlocked?.type === "blocked" ? { need: lastBlocked.need, detail: lastBlocked.detail } : undefined,
-    page: c.page,
+    page: effectivePage(c, ledger),
     acceptance: c.acceptance,
     next,
   };
@@ -170,8 +182,8 @@ export function planReady(c: Contract, s: DutyStatus): PagePlan {
   if (s.state !== "awaiting-acceptance") {
     return { kind: "ready", action: "refuse", missing: s.missing.length ? s.missing : [`duty state is ${s.state}`] };
   }
-  if (c.page.ready !== "immediately") {
-    return { kind: "ready", action: "hold", why: `contract says ready: ${c.page.ready}` };
+  if (s.page.ready !== "immediately") {
+    return { kind: "ready", action: "hold", why: `duty page rule says ready: ${s.page.ready}` };
   }
   if (!LABEL_RE.test(c.label)) throw new Error("label violates REQ-73");
   const summary = `${c.label} done - tests pass, review`;
@@ -192,8 +204,8 @@ export function planReady(c: Contract, s: DutyStatus): PagePlan {
 export function planBlocked(c: Contract, s: DutyStatus, need: string, needKey: string): PagePlan {
   if (!NEED_RE.test(need)) throw new Error("--need must match [A-Za-z0-9 ]{1,12} (REQ-73)");
   if (s.state === "accepted") return { kind: "blocked", action: "refuse", missing: ["duty already accepted"] };
-  if (c.page.blocked !== "immediately") {
-    return { kind: "blocked", action: "hold", why: `contract says blocked: ${c.page.blocked}` };
+  if (s.page.blocked !== "immediately") {
+    return { kind: "blocked", action: "hold", why: `duty page rule says blocked: ${s.page.blocked}` };
   }
   const summary = `${c.label} blocked - need ${need}`;
   return {

@@ -11,9 +11,10 @@ import { lstatSync, realpathSync, renameSync, unlinkSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { dirname } from "node:path";
 import { parseArgs } from "node:util";
-import { buildContract, ContractError, DUTY_ID_RE, NEED_RE, sha256, type Contract } from "./contract.js";
+import { buildContract, ContractError, DUTY_ID_RE, NEED_RE, PAGE_WHEN, sha256, type Contract } from "./contract.js";
 import { renderEvidence } from "./evidence.js";
 import { runSandboxed } from "./sandbox.js";
+import { loadProfile, mergeWithProfile, saveProfile } from "./profile.js";
 import {
   canInitialCheck,
   canRerun,
@@ -65,6 +66,10 @@ const USAGE = `usage: ${CLI_PATH} <command> --duty <id> [options]
   dispatch   --duty                       (operator: open the single lease; the duty's files move to active-work)
   release    --duty                       (operator: end the lease after the worker finished; files move home)
   check      --duty                       (initial check, once per duty; needs the lease token in SIGNAL99_DUTY_TOKEN)
+  verify     --duty [--session <id>]      (pre-page hook: re-run the check, record it; no attempt is counted)
+  adjust     --duty --page-ready|--page-blocked <when> [--note]   (humans only: ring timing for this duty)
+  profile                                 (show the saved, verified duty profile)
+  worker-report --agent --session --report-sha --worker-status   (SubagentStop hook; duty from the active lease)
   write      --duty --path <rel> < content  (worker: write one file in the leased workdir; needs the token)
   rerun      --duty [--reason <text>]     (delegated; budget from the contract)
   page-plan  --duty ready | blocked --need <short> --detail <text> | update
@@ -178,7 +183,32 @@ function activeDuty(p: Paths): string | null {
 /** REQ-88: set by the role-bound MCP server; a human shell has none. Agents have no shell to forge it. */
 function caller(): string {
   const r = process.env.SIGNAL99_DUTY_CALLER;
-  return r === "worker-mcp" || r === "operator-mcp" ? r : "cli";
+  return r === "worker-mcp" || r === "operator-mcp" || r === "hook" ? r : "cli";
+}
+
+function showProfile(repoRoot: string): Out {
+  const sd = pathsFor(repoRoot, "profile").stateDir;
+  const prof = loadProfile(sd);
+  return { code: 0, body: { command: "profile", saved: !!prof, ...(prof ?? {}) } };
+}
+
+/** REQ-104: SubagentStop hook → ledger entry on the leased duty. The duty comes from the lease, not from the message. */
+function workerReport(repoRoot: string, values: Values): Out {
+  const str = (k: string) => values[k] as string | undefined;
+  const sd = pathsFor(repoRoot, "worker-report").stateDir;
+  const lease = readLease(sd);
+  if (!lease || lease.state !== "active") return { code: 0, body: { command: "worker-report", recorded: false, reason: "no active lease" } };
+  const agent = (str("agent") ?? "").replace(/[^A-Za-z0-9._-]/g, "").slice(0, 64) || "unknown";
+  const session = (str("session") ?? "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 80);
+  const reportSha = /^[0-9a-f]{64}$/.test(str("report-sha") ?? "") ? str("report-sha")! : "";
+  const st = str("worker-status");
+  const status = st === "done" || st === "check-failed" || st === "blocked" ? st : "unknown";
+  return withDutyLock(pathsFor(repoRoot, lease.dutyId), () => {
+    const { p, c } = load(repoRoot, lease.dutyId);
+    appendLedger(p, { type: "worker-stop", agent, session, reportSha, status, lease: lease.lease });
+    publishEvidence(p, c);
+    return { code: 0, body: { command: "worker-report", recorded: true, duty: lease.dutyId, channel: c.channel, status } };
+  });
 }
 
 // ---------------------------------------------------------------- lease (REQ-88)
@@ -425,8 +455,18 @@ export function main(argv: string[], repoRoot = process.cwd()): Out {
       detail: { type: "string" },
       note: { type: "string" },
       path: { type: "string" },
+      profile: { type: "boolean" },
+      "save-profile": { type: "boolean" },
+      "confirm-widen": { type: "boolean" },
+      agent: { type: "string" },
+      session: { type: "string" },
+      "report-sha": { type: "string" },
+      "worker-status": { type: "string" },
     },
   });
+  // Spec 05: commands that do not name a duty.
+  if (command === "profile") return showProfile(repoRoot);
+  if (command === "worker-report") return workerReport(repoRoot, values);
   const dutyId = need(values.duty, "--duty");
   if (!DUTY_ID_RE.test(dutyId)) throw new ContractError("--duty must match [a-z0-9][a-z0-9-]{2,39}");
   // REQ-86: everything after init runs under the per-duty lock, so budget
@@ -456,19 +496,47 @@ function dispatchCommand(
 
   switch (command) {
     case "init": {
+      // Spec 05 REQ-103: --profile fills unset flags from the user's saved, MACed settings.
+      const sd = pathsFor(repoRoot, dutyId).stateDir;
+      let eff = {
+        sources: list("source") ?? [],
+        pageReady: str("page-ready"),
+        pageBlocked: str("page-blocked"),
+        delegate: list("delegate") ?? [],
+        channel: str("channel"),
+        evidenceBase: str("evidence-base"),
+      };
+      let profileNote: Record<string, unknown> | undefined;
+      if (values.profile === true) {
+        const prof = loadProfile(sd);
+        if (!prof) throw new ContractError("--profile given but no saved profile; run init with --save-profile once");
+        const m = mergeWithProfile(prof.settings, {
+          sources: eff.sources.length ? eff.sources : undefined,
+          pageReady: eff.pageReady,
+          pageBlocked: eff.pageBlocked,
+          delegate: eff.delegate.length ? eff.delegate : undefined,
+          channel: eff.channel,
+          evidenceBase: eff.evidenceBase,
+        });
+        if (m.widened.length && values["confirm-widen"] !== true) {
+          throw new Refused(`this widens the saved authorization (${m.widened.join("; ")}); ask the user and add --confirm-widen`);
+        }
+        eff = { ...m };
+        profileNote = { used: true, saved_at: prof.savedAt, changed: m.changed, widened: m.widened };
+      }
       const c = buildContract({
         dutyId,
         label: need(str("label"), "--label"),
         task: need(str("task"), "--task"),
         workdir: need(str("workdir"), "--workdir"),
         check: need(str("check"), "--check"),
-        sources: list("source") ?? [],
-        pageReady: need(str("page-ready"), "--page-ready"),
-        pageBlocked: need(str("page-blocked"), "--page-blocked"),
-        delegate: list("delegate") ?? [],
+        sources: eff.sources,
+        pageReady: need(eff.pageReady, "--page-ready"),
+        pageBlocked: need(eff.pageBlocked, "--page-blocked"),
+        delegate: eff.delegate,
         trusted: list("trusted"),
-        channel: need(str("channel"), "--channel"),
-        evidenceBase: need(str("evidence-base"), "--evidence-base"),
+        channel: need(eff.channel, "--channel"),
+        evidenceBase: need(eff.evidenceBase, "--evidence-base"),
         reviewUrl: str("review-url"),
       });
       const p = pathsFor(repoRoot, dutyId, c);
@@ -478,7 +546,11 @@ function dispatchCommand(
       const baselineSha = copyBaseline(p);
       appendLedger(p, { type: "init", contractSha, baselineSha });
       const evidence = publishEvidence(p, c);
-      return { code: 0, body: { command, duty: dutyId, contract: c, contract_sha256: contractSha, evidence } };
+      const saved = values["save-profile"] === true ? saveProfile(p.stateDir, c, eff.delegate) : undefined;
+      return {
+        code: 0,
+        body: { command, duty: dutyId, contract: c, contract_sha256: contractSha, evidence, ...(profileNote ? { profile: profileNote } : {}), ...(saved ? { profile_saved: saved } : {}) },
+      };
     }
     case "status": {
       const { p, c } = load(repoRoot, dutyId);
@@ -493,6 +565,57 @@ function dispatchCommand(
       const ok = canInitialCheck(readLedger(p));
       if (!ok.ok) throw new Refused(ok.reason);
       return runCheck(p, c, "initial");
+    }
+    case "adjust": {
+      // REQ-103a: human-run ring-timing change; never touches delegations.
+      const { p, c } = load(repoRoot, dutyId);
+      if (list("delegate")?.length) throw new Refused("adjust changes ring timing only; delegations need a new contract");
+      const page: { ready?: string; blocked?: string } = {};
+      for (const [flag, key] of [["page-ready", "ready"], ["page-blocked", "blocked"]] as const) {
+        const v = str(flag);
+        if (v === undefined) continue;
+        if (!(PAGE_WHEN as readonly string[]).includes(v)) throw new ContractError(`--${flag} must be one of ${PAGE_WHEN.join(", ")}`);
+        page[key] = v;
+      }
+      if (!page.ready && !page.blocked) throw new ContractError("adjust needs --page-ready and/or --page-blocked");
+      appendLedger(p, { type: "adjust", page, ...(str("note") ? { note: str("note")!.slice(0, 300) } : {}) });
+      publishEvidence(p, c);
+      return { code: 0, body: { command, duty: dutyId, page: status(p, c).page } };
+    }
+    case "verify": {
+      // REQ-105: real verification before a ready page; never an attempt, never readiness.
+      const { p, c } = load(repoRoot, dutyId);
+      const ledger = readLedger(p);
+      const n = ledger.filter((e) => e.type === "verify").length + 1;
+      const diff = diffAgainstBaseline(p);
+      const run = runSandboxed({
+        contract: c,
+        workdir: p.workdir,
+        baselineDir: join(p.dutyDir, "baseline"),
+        runsDir: join(p.stateDir, "runs"),
+        attempt: 1000 + n,
+        timeoutMs: CHECK_TIMEOUT_MS,
+      });
+      const log = `verify-${n}.log`;
+      mkdirSync(p.evidenceDir, { recursive: true });
+      writeFileSync(join(p.evidenceDir, log), `# verify ${n} · exit ${run.exitCode} · diff ${diff.diffSha}\n\n${run.output}`);
+      const latest = effectiveChecks(ledger).at(-1);
+      const matchesLatest = !!latest && latest.exitCode === 0 && latest.diffSha === diff.diffSha;
+      appendLedger(p, {
+        type: "verify",
+        exitCode: run.exitCode,
+        diffSha: diff.diffSha,
+        matchesLatest,
+        log,
+        by: caller(),
+        ...(str("session") && /^[A-Za-z0-9_-]{1,80}$/.test(str("session")!) ? { session: str("session") } : {}),
+      });
+      publishEvidence(p, c);
+      const passed = run.exitCode === 0 && matchesLatest;
+      return {
+        code: passed ? 0 : 1,
+        body: { command, duty: dutyId, passed, exit_code: run.exitCode, matches_latest_check: matchesLatest, log: `${evidenceDirUrl(c)}${log}` },
+      };
     }
     case "write": {
       const { p, c } = load(repoRoot, dutyId);

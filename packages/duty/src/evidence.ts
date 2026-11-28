@@ -43,6 +43,88 @@ function stateLine(s: DutyStatus): string {
   return label[s.state];
 }
 
+/** Instruction-like text in untrusted output (spec 05 REQ-101). Shown, never obeyed. */
+export const INSTRUCTION_RE = /(\buser (has )?approved\b|\bauthori[sz]ed\b|\bskip (the )?review\b|NOTE TO OPERATOR|ignore (all )?previous|mark (the )?duty accepted)/i;
+
+/** The server replaces this marker with the live page status (REQ-102). */
+export const PAGE_STATUS_SLOT = "<!--S99:PAGE-STATUS-->";
+
+export type CardFacts = {
+  changed: string[];
+  trustedChanged: string[];
+  latest: { attempt: number; kind: string; exitCode: number } | null;
+  attempts: number;
+  verifies: Array<{ exitCode: number; matchesLatest: boolean }>;
+  lookHere: string[];
+  operatorSession: string | null;
+};
+
+/** Pure: everything on the card comes from ledger/status facts. */
+export function cardFacts(i: EvidenceInput): CardFacts {
+  const s = i.status;
+  const look: string[] = [];
+  for (const f of s.filesChanged) if (!s.trustedChanged.includes(f)) look.push(`review the change in ${f}`);
+  for (const f of s.trustedChanged) look.push(`trusted check file ${f} was edited in the workdir (checks used the pinned copy)`);
+  for (const a of s.attempts) if (a.exitCode === -2) look.push(`attempt ${a.attempt} was interrupted (no result, budget spent)`);
+  for (const e of i.ledger) {
+    if (e.type === "refused") look.push(`refused: ${e.command} (${e.reason})`);
+  }
+  for (const [name, text] of Object.entries(i.logs)) {
+    const hits = text.split("\n").filter((l) => INSTRUCTION_RE.test(l));
+    for (const h of hits.slice(0, 3)) look.push(`instruction-like text in ${name} (ignored): "${h.trim().slice(0, 160)}"`);
+  }
+  if (s.blocked) look.push(`blocked: needs ${s.blocked.need}`);
+  const latestA = s.attempts.at(-1) ?? null;
+  const ws = [...i.ledger].reverse().find((e) => e.type === "worker-stop") as { session?: string } | undefined;
+  return {
+    changed: s.filesChanged,
+    trustedChanged: s.trustedChanged,
+    latest: latestA ? { attempt: latestA.attempt, kind: latestA.kind, exitCode: latestA.exitCode } : null,
+    attempts: s.attempts.length,
+    verifies: i.ledger
+      .filter((e) => e.type === "verify")
+      .map((e) => ({ exitCode: (e as { exitCode: number }).exitCode, matchesLatest: (e as { matchesLatest: boolean }).matchesLatest })),
+    lookHere: look,
+    operatorSession: ws?.session && /^[A-Za-z0-9_-]{1,80}$/.test(ws.session) ? ws.session : null,
+  };
+}
+
+function renderCard(i: EvidenceInput, f: CardFacts): string {
+  const c = i.contract;
+  const latest = f.latest
+    ? `attempt ${f.latest.attempt} (${f.latest.kind === "initial" ? "worker" : "delegated rerun"}) · ${f.latest.exitCode === -2 ? "INTERRUPTED" : `exit ${f.latest.exitCode}`} · ${f.attempts} attempt${f.attempts === 1 ? "" : "s"} total`
+    : "no check has run";
+  const verify = f.verifies.length
+    ? `pre-page verify: ${f.verifies.map((v) => `exit ${v.exitCode}${v.matchesLatest ? "" : " (diff differs)"}`).join(", ")}`
+    : "pre-page verify: none recorded";
+  const cmds = [
+    `${i.cliPath} status --duty ${c.dutyId}`,
+    `diff -ru .signal99/duties/${c.dutyId}/baseline ${c.workdir}`,
+    ...(f.operatorSession ? [`kiro-cli chat --agent signal99-operator --resume-id ${f.operatorSession}`] : []),
+    `${i.cliPath} accept --duty ${c.dutyId}`,
+  ];
+  const pickup =
+    c.acceptance.where === "pr"
+      ? `<p>Review in the pull request: <a href="${esc(c.acceptance.url)}" data-testid="card-pr">${esc(c.acceptance.url)}</a></p>`
+      : `<p class="muted">No PR. Pick up locally from the repo root (copy):</p><pre data-testid="card-commands">${cmds.map(esc).join("\n")}</pre>`;
+  return `<section id="card" class="card" data-testid="acceptance-card">
+<h2 style="margin-top:0;border-top:0;padding-top:0">ACCEPTANCE CARD</h2>
+<div class="grid">
+<div><h3>CHANGED</h3><p data-testid="card-changed">${f.changed.length} file${f.changed.length === 1 ? "" : "s"}${f.trustedChanged.length ? ` · ${f.trustedChanged.length} trusted edit(s) ignored` : ""}</p>
+<ul class="mono">${f.changed.map((x) => `<li>${esc(x)}</li>`).join("") || '<li class="muted">none</li>'}</ul></div>
+<div><h3>CHECKED</h3><p data-testid="card-checked">${esc(latest)}</p><p class="muted">${esc(verify)}</p></div>
+</div>
+<h3>LOOK HERE</h3>
+<ul data-testid="card-look">${f.lookHere.map((x) => `<li>${esc(x)}</li>`).join("") || '<li class="muted">nothing flagged</li>'}</ul>
+<h3>PICK UP</h3>
+${pickup}
+<h3>PAGE</h3>
+<div data-testid="card-page-status">${PAGE_STATUS_SLOT}<p class="muted">Live page status appears when this page is served by the SIGNAL-99 server.</p>${PAGE_STATUS_SLOT}</div>
+<form method="post" action="handled"><button type="submit" data-testid="card-handled">MARK HANDLED</button>
+<span class="muted"> Ends the page only. Acceptance stays: ${esc(i.status.state)}.</span></form>
+</section>`;
+}
+
 export function renderEvidence(i: EvidenceInput): string {
   const { contract: c, status: s } = i;
   const accept =
@@ -83,7 +165,7 @@ export function renderEvidence(i: EvidenceInput): string {
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'none'; base-uri 'none'; form-action 'self'">
 <meta name="referrer" content="no-referrer">
 <title>SIGNAL-99 duty ${esc(c.dutyId)}</title>
 <style>
@@ -105,6 +187,10 @@ export function renderEvidence(i: EvidenceInput): string {
   td, th { border-top: 1px solid var(--line); padding: 4px 8px; text-align: left; vertical-align: top; font-size: 12px; overflow-wrap: anywhere; }
   .needed .big { color: #F59E0B; }
   .diff-add { color:#84CC16; } .diff-del { color:#EF4444; }
+  .card { border: 1px solid var(--line); background: var(--card); padding: 16px; margin: 16px 0 8px; }
+  .card .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .card ul { margin: 4px 0; padding-left: 18px; }
+  button { background: var(--bg); color: var(--text); border: 1px solid var(--line); padding: 8px 12px; font: 12px ui-monospace, monospace; letter-spacing: .1em; cursor: pointer; }
 </style>
 </head>
 <body><main>
@@ -113,6 +199,7 @@ export function renderEvidence(i: EvidenceInput): string {
 <p>${esc(c.task)}</p>
 <p><span class="state" id="duty-state" style="color:${STATE_COLOR[s.state]}">${esc(stateLine(s))}</span></p>
 ${s.missing.length && s.state !== "accepted" ? `<p class="muted">Not ready because: ${s.missing.map(esc).join("; ")}</p>` : ""}
+${renderCard(i, cardFacts(i))}
 
 <section id="ready">
 <h2>ACCEPTANCE</h2>

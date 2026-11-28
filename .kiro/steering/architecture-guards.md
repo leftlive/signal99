@@ -28,6 +28,10 @@
 - No persistence across restarts in v1. A restart loses channels; the
   frontend must regenerate/re-read its `channelId` from local storage and
   re-establish the stream.
+- **Exception, page state (spec 05).** When `SIGNAL99_STATE_FILE` is set, page records
+  (pending/acked/resolved), operator presence and the last worker report are written to that
+  one JSON file (temp + rename) and loaded at boot, so pending pages survive a restart.
+  Signals, directives and dedup keys stay in memory. Without the variable nothing is persisted.
 - **Exception, duty state (spec 04).** The `signal99-duty` CLI keeps duty
   contracts, HMAC-chained ledgers (updated under a per-duty lock),
   baselines, evidence, the work lease (`active.json`), and the leased duty's
@@ -69,6 +73,15 @@
   and may point at `/evidence/` only under the same channel. `dedup_key`
   makes retries return the original signal (spec 04). The server assigns
   `id`, timestamps, and the triage result.
+- Spec 05: presence and worker events need `Authorization: Bearer <operator token>`
+  (`SIGNAL99_OPERATOR_TOKEN` from a controlled env, or a mode-600 regular file directly in the
+  mode-700 real dir `~/.signal99`; explicit `SIGNAL99_OPERATOR_TOKEN_FILE` is accepted only there); readers need only the
+  channel id. The server binds to `127.0.0.1` unless `HOST` is set (`HOST=0.0.0.0` only for the
+  container deploy, behind TLS).
+- Spec 05 adds `GET /api/pages/:channelId`, `POST /api/pages/:channelId/:signalId/ack|resolve`,
+  `POST /api/presence/:channelId` (operator heartbeat only), `POST /api/events/:channelId`
+  (worker reports from the operator's hook), and `POST /evidence/:channelId/:dutyId/handled`
+  (same-origin form; resolves that duty's pages only). Page state never changes duty state.
 - `GET /evidence/:channelId/:dutyId/[file]` (spec 04) is the only non-API
   route besides the static frontend. It is off unless
   `SIGNAL99_EVIDENCE_DIR` is set and is scoped to the duty's channel.

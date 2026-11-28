@@ -33,7 +33,7 @@ describe("role-bound tool sets", () => {
   it("worker can only check; operator has no init/accept; nobody has a shell-like tool", () => {
     expect(TOOLS.worker.map((t) => t.name)).toEqual(["duty_check", "duty_write"]);
     expect(TOOLS.operator.map((t) => t.name).sort()).toEqual(
-      ["duty_dispatch", "duty_evidence", "duty_page_plan", "duty_release", "duty_rerun", "duty_status"].sort(),
+      ["duty_dispatch", "duty_evidence", "duty_page_plan", "duty_profile", "duty_release", "duty_rerun", "duty_status"].sort(),
     );
     const all = [...TOOLS.worker, ...TOOLS.operator].map((t) => t.name).join(" ");
     expect(all).not.toMatch(/init|accept/);

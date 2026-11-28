@@ -20,9 +20,12 @@ import {
   touchChannel,
   type SignalRecord,
 } from "./store.js";
-import { getLlmApiKey, triage, applyHardSanitizer } from "./triage.js";
+import { aiStatus, effectiveMode, getLlmApiKey, triage, applyHardSanitizer } from "./triage.js";
 import { ingestSignal } from "./signal-ingest.js";
 import { mountEvidence } from "./evidence-route.js";
+import { configurePersistence, createPage, listPages, liveness } from "./pages.js";
+import { mountPageRoutes } from "./page-routes.js";
+import { loadOperatorToken } from "./operator-auth.js";
 
 const VERSION = "0.1.0";
 const PORT = Number(process.env.PORT ?? 8787);
@@ -57,11 +60,17 @@ const app = new Hono();
 app.use("/api/*", cors());
 
 // ---------------------------------------------------------------- health
+/** REQ-107: the same mode/ai pair /api/health returns, pushed on SSE so the badge stays current. */
+function healthBrief(): { mode: "llm" | "local-fallback"; ai: ReturnType<typeof aiStatus> } {
+  return { mode: effectiveMode(), ai: aiStatus() };
+}
+
 app.get("/api/health", (c) => {
-  const mode = getMode();
+  const mode = effectiveMode();
   return c.json({
     status: "ok",
     mode,
+    ai: aiStatus(),
     uptimeSec: Math.floor((Date.now() - startedAt) / 1000),
     channels: channels.size,
     version: VERSION,
@@ -89,11 +98,15 @@ app.get("/api/stream/:channelId", (c) => {
       rules: { directive: ch.directive, active: ch.active },
       signals: ch.signals,
       mode: getMode(),
+      // Spec 05 REQ-92: page state + liveness restore the pager after refresh/reconnect.
+      pages: listPages(channelId),
+      liveness: liveness(channelId),
+      health: healthBrief(),
     });
 
     // heartbeat every 15 s so proxies don't close idle streams
     const timer = setInterval(() => {
-      send({ type: "heartbeat", at: new Date().toISOString() }).catch(() => {
+      send({ type: "heartbeat", at: new Date().toISOString(), liveness: liveness(channelId), health: healthBrief() }).catch(() => {
         /* client gone; abort handler cleans up */
       });
     }, 15_000);
@@ -127,6 +140,15 @@ app.post("/api/signal/:channelId", async (c) => {
   const result = await ingestSignal(channelId, body);
   return c.json(result.body, result.status);
 });
+
+// ---------------------------------------------------------------- pages, presence, worker events (spec 05)
+configurePersistence(process.env.SIGNAL99_STATE_FILE);
+if (process.env.SIGNAL99_STATE_FILE) console.log(`[pages] persisting page state to ${process.env.SIGNAL99_STATE_FILE}`);
+// REQ-98a: operator-only writes (presence, worker events) need this token; readers do not.
+const opTok = loadOperatorToken();
+const operatorToken = opTok.token;
+if (!operatorToken) console.log(`[pages] operator writes disabled: ${opTok.reason}`);
+mountPageRoutes(app, operatorToken);
 
 // ---------------------------------------------------------------- rules (shift directive)
 app.get("/api/rules/:channelId", (c) => {
@@ -227,7 +249,8 @@ app.post("/api/simulate/:channelId", async (c) => {
       };
 
       storeSignal(ch, signal);
-      await broadcast(ch, { type: "signal", signal, mode: sanitized.mode });
+      const page = createPage(signal);
+      await broadcast(ch, { type: "signal", signal, mode: sanitized.mode, health: healthBrief(), ...(page ? { page } : {}) });
     }
   })().catch((err) => {
     console.error(`[simulator] run failed for ${channelId}:`, err);
@@ -264,6 +287,9 @@ if (existsSync(webDist)) {
 
 // ---------------------------------------------------------------- boot
 startGcSweep();
-serve({ fetch: app.fetch, port: PORT }, (info) => {
-  console.log(`[signal99] server listening on http://localhost:${info.port} (mode=${getMode()})`);
+// Network exposure: loopback by default. Set HOST=0.0.0.0 only behind a
+// trusted proxy / for the container deploy (architecture-guards).
+const HOST = process.env.HOST ?? "127.0.0.1";
+serve({ fetch: app.fetch, port: PORT, hostname: HOST }, (info) => {
+  console.log(`[signal99] server listening on http://${HOST}:${info.port} (mode=${getMode()})`);
 });

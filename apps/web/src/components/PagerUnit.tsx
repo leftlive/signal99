@@ -15,6 +15,8 @@ export interface Telegram {
   text: string; // ≤36 chars, uppercase ASCII (code + space + text ≤ 40)
   /** Optional evidence link, travels beside the text (spec 04, REQ-74). */
   link?: string;
+  /** Server page id (spec 05, REQ-90), so ACK/LOG can POST the transition. */
+  pageId?: string;
 }
 
 /**
@@ -28,6 +30,12 @@ export interface PagerUnitProps {
   onLog?: () => void;
   onElLightToggle?: () => void;
   elLightMode?: "green" | "amber"; // EL LIGHT switch position
+  /** Spec 05 REQ-96: standby lines (LINK / OP / PENDING). */
+  standbyLines?: string[];
+  /** Spec 05 REQ-100: in standby with pending pages, the LCD reopens the newest one. */
+  standbyHref?: string | null;
+  /** Spec 05: tint the standby lines when the link is lost or the operator is stale. */
+  standbyAlert?: "link" | "op" | null;
 }
 
 /**
@@ -72,6 +80,9 @@ export const PagerUnit = React.forwardRef<HTMLDivElement, PagerUnitProps>(
       onLog,
       onElLightToggle,
       elLightMode = "green",
+      standbyLines,
+      standbyHref,
+      standbyAlert = null,
     },
     ref,
   ) => {
@@ -110,6 +121,27 @@ export const PagerUnit = React.forwardRef<HTMLDivElement, PagerUnitProps>(
     const shownTelegram =
       telegram && pagerState !== "standby" ? telegramDisplay(telegram.code, telegram.text) : null;
     const displayText = shownTelegram ?? "STANDBY // FOCUS FIREWALL ACTIVE";
+    const inStandby = !shownTelegram;
+    const lines = standbyLines && standbyLines.length > 0 ? standbyLines : [displayText];
+    const reopenHref = inStandby ? (standbyHref ?? null) : null;
+    const standbyBody = (
+      <span data-testid="pager-standby" style={{ display: "block", width: "100%" }}>
+        {lines.map((l, i) => (
+          <span
+            key={i}
+            data-testid={i === 1 ? "pager-status-line" : undefined}
+            style={{
+              display: "block",
+              marginTop: i === 0 ? 0 : "6px",
+              fontSize: i === 0 ? undefined : "10px",
+              color: i === 1 && standbyAlert ? (standbyAlert === "link" ? "#EF4444" : "#F59E0B") : undefined,
+            }}
+          >
+            {l}
+          </span>
+        ))}
+      </span>
+    );
 
     // REQ-75: the LCD itself is the link to the evidence when one is attached.
     const evidenceHref = shownTelegram && telegram ? safeEvidenceHref(telegram.link) : null;
@@ -189,6 +221,19 @@ export const PagerUnit = React.forwardRef<HTMLDivElement, PagerUnitProps>(
                 [ EVIDENCE ]
               </span>
             </a>
+          ) : inStandby && reopenHref ? (
+            <a
+              href={reopenHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="pager-reopen-link"
+              title="Reopen the newest pending page's evidence"
+              style={{ color: "inherit", textDecoration: "none", display: "block", width: "100%" }}
+            >
+              {standbyBody}
+            </a>
+          ) : inStandby ? (
+            standbyBody
           ) : (
             displayText
           )}

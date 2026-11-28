@@ -8,6 +8,42 @@ import { SimulatorPanel } from "./components/SimulatorPanel";
 import { SignalStream } from "./components/SignalStream";
 import * as audio from "./lib/audio";
 import * as pip from "./lib/pip";
+import {
+  alarmStateOf,
+  alarmStep,
+  computeStandby,
+  standbyLines,
+  type AlarmState,
+  type ServerLiveness,
+} from "./lib/liveness";
+import { safeEvidenceHref } from "./lib/links";
+import { nextHealth, type Health } from "./lib/health";
+
+/** Spec 05 REQ-90: server-side page record. */
+export type PageRecord = {
+  signalId: string;
+  channelId: string;
+  code: "911" | "404" | "200" | "001";
+  text: string;
+  link?: string;
+  source: string;
+  receivedAt: string;
+  state: "ringing" | "acked" | "resolved";
+  ackedAt?: string;
+  resolvedAt?: string;
+  resolution?: "done" | "logged";
+};
+
+
+function upsertPage(list: PageRecord[], p: PageRecord): PageRecord[] {
+  const i = list.findIndex((x) => x.signalId === p.signalId);
+  if (i === -1) return [p, ...list];
+  const next = [...list];
+  next[i] = p;
+  return next;
+}
+
+const toTelegram = (p: PageRecord): Telegram => ({ code: p.code, text: p.text, link: p.link, pageId: p.signalId });
 
 // Day 1 skeleton console: SSE status + raw signal stream + minimal Pager Unit.
 // Fine visuals, Web Audio beeps and Document PiP land Day 4–5 (spec 02).
@@ -67,7 +103,14 @@ export default function App() {
   
   const [status, setStatus] = useState<ConnStatus>("connecting");
   const [signals, setSignals] = useState<SignalRecord[]>([]);
-  const [logged, setLogged] = useState<Telegram[]>([]);
+  // Spec 05: pages, liveness and health come from the server.
+  const [pages, setPages] = useState<PageRecord[]>([]);
+  const [live, setLive] = useState<ServerLiveness | null>(null);
+  const [liveAt, setLiveAt] = useState<number | null>(null);
+  const [lastEventAt, setLastEventAt] = useState<number | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [health, setHealth] = useState<Health | null>(null);
+  const alarmRef = useRef<AlarmState>("ok");
   const [lastBeat, setLastBeat] = useState<string | null>(null);
   const [mode, setMode] = useState<string>("?");
   const [directive, setDirective] = useState<string>("");
@@ -136,7 +179,13 @@ export default function App() {
 
     es.onopen = () => {
       setStatus("open");
+      setLastEventAt(Date.now());
       reconnectCountRef.current = 0; // Reset backoff counter on successful connection
+      // REQ-107: the badge follows /api/health, refreshed on every (re)open.
+      fetch("/api/health")
+        .then((r) => r.json() as Promise<Health>)
+        .then(setHealth)
+        .catch(() => setHealth(null));
     };
 
     es.onerror = () => {
@@ -160,22 +209,77 @@ export default function App() {
         signals: SignalRecord[];
         mode: string;
         rules?: { directive: string; active: boolean };
+        pages?: PageRecord[];
+        liveness?: ServerLiveness;
+        health?: unknown;
       };
+      setHealth((prev) => nextHealth(prev, data));
       setSignals([...data.signals].reverse());
       setMode(data.mode);
       if (data.rules) {
         setDirective(data.rules.directive);
       }
       setStatus("open");
+      setLastEventAt(Date.now());
+      // REQ-92: restore pager + pending list after refresh or reconnect.
+      const ps = data.pages ?? [];
+      setPages(ps);
+      if (data.liveness) {
+        setLive(data.liveness);
+        setLiveAt(Date.now());
+      }
+      const ringing = ps.find((p) => p.state === "ringing");
+      if (ringing) {
+        setCurrentTelegram(toTelegram(ringing));
+        setPagerState((prev) => (prev === "in-pip" ? prev : "ringing"));
+      } else {
+        setCurrentTelegram(null);
+        setPagerState((prev) => (prev === "in-pip" ? prev : "standby"));
+      }
+    });
+
+    es.addEventListener("page", (ev) => {
+      const data = JSON.parse((ev as MessageEvent).data) as { page: PageRecord; liveness?: ServerLiveness };
+      setLastEventAt(Date.now());
+      setPages((prev) => upsertPage(prev, data.page));
+      if (data.liveness) {
+        setLive(data.liveness);
+        setLiveAt(Date.now());
+      }
+      // Another tab (or the evidence card) ACKed/resolved the shown page: stop showing it.
+      if (data.page.state !== "ringing") {
+        setCurrentTelegram((cur) => {
+          if (cur?.pageId === data.page.signalId) {
+            setPagerState((p) => (p === "in-pip" ? p : "standby"));
+            return null;
+          }
+          return cur;
+        });
+      }
+    });
+
+    es.addEventListener("liveness", (ev) => {
+      const data = JSON.parse((ev as MessageEvent).data) as { liveness: ServerLiveness };
+      setLastEventAt(Date.now());
+      setLive(data.liveness);
+      setLiveAt(Date.now());
     });
 
     es.addEventListener("signal", (ev) => {
       const data = JSON.parse((ev as MessageEvent).data) as {
         signal: SignalRecord;
         mode: string;
+        page?: PageRecord;
+        health?: unknown;
       };
+      setLastEventAt(Date.now());
+      setHealth((prev) => nextHealth(prev, data));
       setSignals((prev) => [data.signal, ...prev].slice(0, 50));
       setMode(data.mode);
+      if (data.page) {
+        const pg = data.page;
+        setPages((prev) => upsertPage(prev, pg));
+      }
       
       // Handle PASS signal: show on pager and play beep
       if (data.signal.triage.decision === "PASS") {
@@ -183,6 +287,7 @@ export default function App() {
           code: data.signal.triage.urgency_code as "911" | "404" | "200" | "001",
           text: data.signal.triage.pager_text,
           link: data.signal.link,
+          pageId: data.page?.signalId,
         };
         setCurrentTelegram(telegram);
         setPagerState("ringing");
@@ -193,8 +298,14 @@ export default function App() {
     });
 
     es.addEventListener("heartbeat", (ev) => {
-      const data = JSON.parse((ev as MessageEvent).data) as { at: string };
+      const data = JSON.parse((ev as MessageEvent).data) as { at: string; liveness?: ServerLiveness; health?: unknown };
       setLastBeat(data.at);
+      setHealth((prev) => nextHealth(prev, data));
+      setLastEventAt(Date.now());
+      if (data.liveness) {
+        setLive(data.liveness);
+        setLiveAt(Date.now());
+      }
     });
   }
 
@@ -253,11 +364,33 @@ export default function App() {
       receivedAt: s.receivedAt,
     }));
 
-  // ACK: stop beeper, fade backlight after 5s, mark read, return to standby.
-  // Spec 04 REQ-79: ACK means "seen" only. It never calls the server and
-  // never accepts a duty; acceptance happens in the PR or the duty CLI.
+  // Spec 05 REQ-91: page transitions are POSTs; the server broadcasts the result.
+  function postPage(pageId: string | undefined, action: "ack" | "resolve", resolution?: "done" | "logged") {
+    if (!pageId) return;
+    fetch(`/api/pages/${encodeURIComponent(channelId)}/${encodeURIComponent(pageId)}/${action}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(resolution ? { resolution } : {}),
+    })
+      .then((r) => r.json() as Promise<{ page?: PageRecord }>)
+      .then((j) => {
+        if (j.page) setPages((prev) => upsertPage(prev, j.page!));
+      })
+      .catch(() => {
+        /* link lost: the standby line shows it; init restores state on reconnect */
+      });
+  }
+
+  function handleDone(pageId: string) {
+    audio.click();
+    postPage(pageId, "resolve", "done");
+  }
+
+  // ACK: stop beeper, return to standby. The page stays pending on the server
+  // (REQ-91). ACK means "seen" only and never accepts a duty (REQ-79, REQ-95).
   function handleAck() {
     audio.click();
+    postPage(currentTelegram?.pageId, "ack");
     // Clear any pending snooze timer
     if (snoozeTimerRef.current) {
       clearTimeout(snoozeTimerRef.current);
@@ -296,9 +429,7 @@ export default function App() {
   // LOG: archive to logged list, return to standby
   function handleLog() {
     audio.click();
-    if (currentTelegram) {
-      setLogged((prev) => [currentTelegram, ...prev]);
-    }
+    postPage(currentTelegram?.pageId, "resolve", "logged");
     // Clear any pending snooze timer
     if (snoozeTimerRef.current) {
       clearTimeout(snoozeTimerRef.current);
@@ -620,11 +751,31 @@ export default function App() {
     }
   }
 
+  // ---- Spec 05 B: truthful standby (REQ-96–100)
+  useEffect(() => {
+    const t = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+
+  const pendingPages = pages.filter((p) => p.state !== "resolved");
+  const loggedPages = pages.filter((p) => p.resolution === "logged");
+  const standby = computeStandby(status === "open", lastEventAt, live, liveAt, nowMs, pendingPages.length);
+  const lines = standbyLines(standby);
+  const newestPendingHref = safeEvidenceHref(pendingPages[0]?.link);
+
+  // REQ-99: one local beep per transition into LINK LOST / OP STALE.
+  useEffect(() => {
+    const step = alarmStep(alarmRef.current, alarmStateOf(standby));
+    alarmRef.current = step.state;
+    if (step.beep && soundOn && hasGestured) audio.beep("404");
+  }, [standby.link, standby.op, soundOn, hasGestured]);
+
   return (
     <div className="min-h-screen bg-[#0B0C0E] text-[#E6E8EC]">
       <Header
         channelId={channelId}
         mode={mode}
+        health={health}
         status={status}
         lastBeat={lastBeat}
         soundOn={soundOn}
@@ -691,11 +842,16 @@ export default function App() {
               onLog={handleLog}
               onElLightToggle={handleElLightToggle}
               elLightMode={elLightMode}
+              standbyLines={lines}
+              standbyHref={newestPendingHref}
+              standbyAlert={standby.link === "lost" ? "link" : standby.op === "stale" ? "op" : null}
             />
           </div>
           <NoiseGraveyard
             dropped={droppedSignals}
-            logged={logged}
+            logged={loggedPages.map(toTelegram)}
+            pending={pendingPages}
+            onDone={handleDone}
             totalSignals={signals.length}
           />
         </section>
@@ -723,6 +879,8 @@ export default function App() {
                 onLog={handleLog}
                 onElLightToggle={handleElLightToggle}
                 elLightMode={elLightMode}
+                standbyLines={lines}
+                standbyHref={newestPendingHref}
               />
             </div>,
             pipWindow.document.body,

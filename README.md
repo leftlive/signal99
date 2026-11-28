@@ -75,6 +75,10 @@ No API keys needed on Day 1. No LLM calls. Nothing deployed.
 
 Spec: `.kiro/specs/04-operator-handoff/`. Verification: [`SPEC04-VERIFICATION.md`](SPEC04-VERIFICATION.md).
 
+## Trust and resume (Spec 05)
+
+The pager can persist acknowledgement state, track operator freshness, and reopen a duty's acceptance card. The same release adds a development regression hook for Kiro spec tasks and development turns. See the [verification summary](SPEC05-VERIFICATION.md), [browser and operator replay](docs/spec05-demo/README.md), and [development hook guide](docs/dev-hooks.md).
+
 ## License
 
 MIT — see [LICENSE](LICENSE).

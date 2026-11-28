@@ -20,7 +20,8 @@ contract says so. Spec: `.kiro/specs/04-operator-handoff/`.
 ## Starting a handoff (no contract yet)
 
 If the user wants to hand off work and there is no contract for the duty,
-use the `signal99-duty-handoff` skill. It asks the questions and produces
+use the `signal99-duty-handoff` skill. Call `duty_profile` first: if the
+user saved settings before, the skill offers to reuse them. It asks the questions and produces
 the `init` command. Do not dispatch any work until `status` shows the
 contract.
 
@@ -61,13 +62,20 @@ Trigger: a message like `DUTY <id>: <task brief>`.
    - `page`: call `page_user` with **exactly** the plan's `page_user`
      object (summary, urgency_hint, source, link, dedup_key). One call. If
      the call fails with a network or timeout error, retry once with the
-     same arguments; the `dedup_key` makes the retry safe.
+     same arguments; the `dedup_key` makes the retry safe. A pre-page hook
+     re-verifies ready pages; if it blocks the call ("pre-page verification
+     FAILED"), never retry the ready page. Use the blocked branch with need
+     `VERIFY FAIL` and a detail naming the verify log from the hook
+     message.
    - `hold`, `refuse`, `none`: do not call `page_user`.
 7. `duty_release {duty}`. Always, once the worker has returned and the page
    decision is made (also when blocked or refused). It ends the work lease:
    the files move home and the token is revoked. Another duty cannot be
    dispatched until this one is released.
-8. Final reply, plain text, short:
+8. If you sent a page, `check_page {signal_id}` once and include its state
+   in the reply. `acked` only means the user saw it; it never means
+   acceptance.
+9. Final reply, plain text, short:
    - duty id and final `state`
    - attempts: number, kind, exit code
    - page: what was sent (or why nothing was sent)

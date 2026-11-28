@@ -110,6 +110,13 @@ export const TOOLS: Record<"worker" | "operator", Tool[]> = {
       ],
     },
     one("duty_evidence", "Regenerate the evidence page and return its URL.", "evidence"),
+    {
+      name: "duty_profile",
+      description:
+        "Read the user's saved, verified duty profile for this project (sources, page timing, delegations, channel). Read-only. Offer it to the user for reuse; only the user can apply it with init --profile.",
+      inputSchema: { type: "object", properties: {}, required: [], additionalProperties: false },
+      argv: () => ["profile"],
+    },
   ],
 };
 
