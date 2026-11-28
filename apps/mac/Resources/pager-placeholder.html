@@ -1,0 +1,273 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>S99 PAGER (PLACEHOLDER)</title>
+<style>
+  :root { --bg:#0B0C0E; --card:#14161A; --text:#E6E8EC; --muted:#6B7280; --line:#22252A;
+          --alert-911:#EF4444; --lcd-off:#1A2B1C; --lcd-on:#84CC16; --ink:#0F1A11;
+          --amber-off:#2B1F10; --amber-on:#F59E0B; --amber-ink:#1C1206; }
+  * { box-sizing:border-box; margin:0; -webkit-user-select:none; user-select:none; cursor:default; }
+  html,body { width:320px; height:220px; background:var(--bg); overflow:hidden;
+              font:10px ui-monospace,"JetBrains Mono",Menlo,monospace; color:var(--muted); }
+  #shell { position:absolute; inset:8px; background:var(--card); border:1px solid var(--line); border-radius:2px; padding:8px; }
+  #top { display:flex; justify-content:space-between; align-items:center; letter-spacing:.08em; }
+  #led { width:8px; height:8px; border-radius:50%; background:#2a2d33; }
+  #led.on { background:var(--alert-911); }
+  #lcd { margin-top:8px; height:84px; background:var(--lcd-off); border:1px solid var(--line); padding:8px;
+         color:var(--ink); font:bold 14px/18px ui-monospace,Menlo,monospace; letter-spacing:.04em;
+         transition:background .25s; word-break:break-all; }
+  #lcd.lit { background:var(--lcd-on); }
+  #lcd.amber { background:var(--amber-on); color:var(--amber-ink); }
+  #l2 { margin-top:2px; font-size:10px; opacity:.75; }
+  #keys { display:flex; gap:8px; margin-top:8px; }
+  button { flex:1; height:28px; background:#1b1e23; color:var(--text); border:1px solid var(--line);
+           border-radius:2px; font:inherit; letter-spacing:.1em; }
+  button:active { background:#262a31; }
+  #foot { margin-top:6px; display:flex; align-items:center; justify-content:center; gap:8px; letter-spacing:.08em; }
+  #retry { flex:0 0 auto; height:16px; padding:0 6px; font-size:9px; letter-spacing:.08em; }
+  #retry[hidden] { display:none; }
+</style>
+<div id="shell">
+  <div id="top"><span>MODEL S-99 / VHF 152.48MHz</span><span id="led"></span></div>
+  <div id="lcd"><div id="l1">STANDBY</div><div id="l2">PLACEHOLDER RECEIVER</div></div>
+  <div id="keys"><button id="ack">ACK</button><button id="snooze">SNOOZE</button><button id="log">LOG</button></div>
+  <div id="foot"><span id="foottext">FALLBACK RECEIVER</span><button id="retry" hidden>RETRY</button></div>
+</div>
+<script>
+// Bundled fallback receiver. Same rules as the live /pager (item #23 review):
+// - Sound: native owns it. This page never asks native to ring.
+// - State: server page state is authoritative and one-way (init.pages, page
+//   events, signal.page). A spec 04 server sends only `signal` events, so a
+//   PASS signal without a page record is shown as a local ringing record.
+// - Keys: ACK / SNOOZE / LOG go to native (with the `gen` from nativeReady),
+//   which POSTs. The LCD shows SENT only when native reports it started a POST
+//   (user press or automatic retry), then the result native reports through
+//   window.__signal99Result: confirmed / local-only / pending-sync /
+//   retries-exhausted / rejected / not-found / skipped / busy. A page that leaves
+//   the list (LOG done, spec 04 local LOG, not found) gets a 5 s footer receipt.
+//   When this document is ready native also sends its current local marks
+//   (window.__signal99Sync). A server state never moves backwards.
+// Native re-probes the live route and replaces this document when it is ready.
+(function () {
+  var bridge = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.signal99;
+  function post(m) {
+    if (!bridge || !cfg || typeof cfg.generation !== "number") return;
+    m.gen = cfg.generation; // native refuses messages from an older apply
+    bridge.postMessage(m);
+  }
+  var cfg = window.__signal99Native || null;
+  var RANK = { ringing: 0, acked: 1, resolved: 2 };
+  var CODES = { "911": 1, "404": 1, "200": 1, "001": 1 };
+  var pages = {};        // signalId -> {signalId, code, text, link, state, receivedAt}
+  var local = {};        // signalId -> {action: "ack"|"log", state: "acked"|"resolved", result: "sent"|"local-only"|...}
+  var notice = {};       // signalId -> {text, until}: short-lived BUSY / REJECTED label on a visible page
+  var receipt = null;    // {text, until}: short-lived footer receipt for pages that left the list
+  var snoozedUntil = {}; // signalId -> ms, label only (native owns the timer)
+  var serverPages = false; // true once init.pages or a page record was seen (spec 05)
+  var l1 = document.getElementById("l1"), l2 = document.getElementById("l2");
+  var lcd = document.getElementById("lcd"), led = document.getElementById("led");
+  var foot = document.getElementById("foottext"), retryBtn = document.getElementById("retry");
+  var es = null;
+
+  function clean(s) { return String(s || "").toUpperCase().replace(/[^A-Z0-9 \-\/:().]/g, "").replace(/\s+/g, " ").trim().slice(0, 36); }
+  function reconcile(id) {
+    var p = pages[id], l = local[id];
+    if (p && l && RANK[p.state] >= RANK[l.state]) delete local[id];
+    if (p && p.state !== "ringing") delete snoozedUntil[id];
+  }
+  function merge(p) {
+    if (!p || !p.signalId || RANK[p.state] === undefined) return;
+    var prev = pages[p.signalId];
+    if (prev && RANK[p.state] < RANK[prev.state]) return;
+    pages[p.signalId] = p;
+    reconcile(p.signalId);
+  }
+  function effective(p) {
+    var l = local[p.signalId];
+    return l && RANK[l.state] > RANK[p.state] ? l.state : p.state;
+  }
+  // Spec 04 compatibility: PASS signal -> local ringing record (old placeholder behaviour).
+  function fromSignal(j) {
+    var s = j.signal || {}, t = s.triage || j.triage || {};
+    if (String(t.decision).toUpperCase() !== "PASS" || !CODES[t.urgency_code]) return null;
+    var id = s.id || j.id;
+    if (!id) return null;
+    return { signalId: id, code: t.urgency_code, text: t.pager_text, link: s.link || j.link,
+             state: "ringing", receivedAt: s.receivedAt || j.receivedAt || new Date().toISOString() };
+  }
+  function newestFirst(a, b) { return a.receivedAt < b.receivedAt ? 1 : -1; }
+  // Writes native can still retry by hand: pending-sync or retries-exhausted.
+  // Not in-flight ("sent") and never spec 04 local-only marks, which are final locally.
+  function retryQueue() {
+    return Object.keys(local).filter(function (id) {
+      var l = local[id];
+      return pages[id] && (l.result === "pending-sync" || l.result === "retries-exhausted");
+    }).map(function (id) { return pages[id]; }).sort(newestFirst);
+  }
+  // Order: real pending pages (not resolved, even counting local marks) first,
+  // newest first; then LOGs that are in flight or retryable, so a failed or
+  // exhausted LOG never hides a page that still needs attention. Resolved pages
+  // with no such LOG (confirmed, spec 04 local-only) are not listed.
+  function current() {
+    var all = Object.keys(pages).map(function (k) { return pages[k]; });
+    var pending = all.filter(function (p) { return effective(p) !== "resolved"; }).sort(newestFirst);
+    var logs = all.filter(function (p) {
+      if (effective(p) !== "resolved") return false;
+      var l = local[p.signalId];
+      return !!(l && l.action === "log" && (l.result === "sent" || l.result === "pending-sync" || l.result === "retries-exhausted"));
+    }).sort(newestFirst);
+    var list = pending.concat(logs);
+    return { top: list[0] || null, count: pending.length };
+  }
+  function render() {
+    var c = current(), p = c.top;
+    var unsynced = Object.keys(local).filter(function (id) { return local[id].result !== "local-only"; }).length;
+    foot.textContent = receipt && receipt.until > Date.now()
+      ? receipt.text
+      : "FALLBACK - PENDING " + c.count + (unsynced ? " - " + unsynced + " NOT SYNCED" : "");
+    // Separate retry entry: reachable even when a real pending page is on the LCD.
+    var rq = retryQueue();
+    retryBtn.hidden = rq.length === 0;
+    retryBtn.textContent = "RETRY " + rq.length;
+    if (!p) { l1.textContent = "STANDBY"; l2.textContent = "NO PENDING PAGES"; lcd.className = ""; led.className = ""; return; }
+    var st = effective(p);
+    var LABEL = { "sent": " (SENT)", "local-only": " (LOCAL)", "pending-sync": " (PENDING SYNC)",
+                  "retries-exhausted": " (SYNC STOPPED - PRESS AGAIN)" };
+    var l = local[p.signalId], n = notice[p.signalId];
+    var mark = l ? (LABEL[l.result] || " (SENT)") : (n && n.until > Date.now() ? " (" + n.text + ")" : "");
+    var snoozed = st === "ringing" && (snoozedUntil[p.signalId] || 0) > Date.now();
+    l1.textContent = p.code + " " + clean(p.text);
+    l2.textContent = (st === "resolved" ? "LOGGED" : st === "acked" ? "ACKED - PENDING" : snoozed ? "SNOOZED" : "RINGING") + mark;
+    // In-flight write for this page: ACK and LOG are disabled until native answers.
+    var busy = !!(l && l.result === "sent");
+    document.getElementById("ack").disabled = busy || !canPress(p, "ack");
+    document.getElementById("log").disabled = busy || !canPress(p, "log");
+    document.getElementById("snooze").disabled = st !== "ringing";
+    lcd.className = p.code === "404" || snoozed ? "amber" : "lit";
+    led.className = p.code === "911" && st === "ringing" && !snoozed ? "on" : "";
+  }
+
+  // ACK while ringing; LOG while not resolved. Manual retry: an exhausted mark
+  // keeps its own key available (the count restarts in native).
+  function canPress(p, type) {
+    var st = effective(p), l = local[p.signalId];
+    if (l && l.result === "retries-exhausted") return l.action === type;
+    if (l && l.result === "sent") return false;
+    return type === "ack" ? st === "ringing" : st !== "resolved";
+  }
+  function noticeFor(id, text) { notice[id] = { text: text, until: Date.now() + 5000 }; }
+  function receiptFor(text) { receipt = { text: text, until: Date.now() + 5000 }; }
+
+  function connect() {
+    if (!cfg || es) return;
+    try {
+      es = new EventSource(cfg.serverBase + "/api/stream/" + encodeURIComponent(cfg.channelId));
+    } catch (e) { return; }
+    es.addEventListener("init", function (ev) {
+      try {
+        var j = JSON.parse(ev.data);
+        if (!Array.isArray(j.pages)) return; // spec 04: no page state; keep local records
+        serverPages = true;
+        var next = {};
+        j.pages.forEach(function (p) {
+          var prev = pages[p.signalId];
+          next[p.signalId] = prev && RANK[p.state] < RANK[prev.state] ? prev : p;
+        });
+        pages = next;
+        // Authoritative snapshot: local displays and receipts for pages the server
+        // no longer has are stale; marks the server has reached are settled.
+        Object.keys(local).forEach(function (id) { if (!next[id]) delete local[id]; else reconcile(id); });
+        Object.keys(notice).forEach(function (id) { if (!next[id]) delete notice[id]; });
+        Object.keys(snoozedUntil).forEach(function (id) { if (!next[id]) delete snoozedUntil[id]; });
+        render();
+      } catch (e) {}
+    });
+    es.addEventListener("page", function (ev) {
+      try { serverPages = true; merge(JSON.parse(ev.data).page); render(); } catch (e) {}
+    });
+    es.addEventListener("signal", function (ev) {
+      try {
+        var j = JSON.parse(ev.data);
+        if (j.page) { serverPages = true; merge(j.page); }
+        else { var r = fromSignal(j); if (r && !pages[r.signalId]) pages[r.signalId] = r; }
+        render();
+      } catch (e) {}
+    });
+  }
+
+  // Native -> this document: real ACK/LOG result (ReceiverLoader.deliver).
+  // A result is applied to the mark of the same action only; a late ACK result
+  // can't overwrite a LOG mark. Terminal results without a mark only settle state.
+  window.__signal99Result = function (r) {
+    if (!r || !cfg || r.gen !== cfg.generation || typeof r.signalId !== "string") return;
+    if (r.action !== "ack" && r.action !== "log") return;
+    var id = r.signalId, l = local[id], mine = !!(l && l.action === r.action);
+    var want = r.action === "log" ? "resolved" : "acked";
+    var code = pages[id] ? pages[id].code + " " : "";
+    if (r.result === "busy") { noticeFor(id, "BUSY"); render(); return; } // no mark change
+    if (r.result === "sent") {
+      // Native started a POST (press or automatic retry): this is the only place SENT is set.
+      local[id] = { action: r.action, state: want, result: "sent" };
+    } else if (r.result === "confirmed" || r.result === "skipped") {
+      if (mine || !l) delete local[id];
+      if (r.state && RANK[r.state] !== undefined && pages[id]) merge({ signalId: id, code: pages[id].code, text: pages[id].text,
+        link: pages[id].link, receivedAt: pages[id].receivedAt, state: r.state });
+      if (r.result === "confirmed" && r.action === "log") receiptFor(code + "LOGGED");
+    } else if (r.result === "rejected") {
+      if (mine) delete local[id];
+      noticeFor(id, r.action.toUpperCase() + " REJECTED");
+    } else if (r.result === "not-found") {
+      delete pages[id]; delete local[id]; delete notice[id]; delete snoozedUntil[id];
+      receiptFor(code + "PAGE NOT FOUND - REMOVED");
+    } else if (mine && (r.result === "local-only" || r.result === "pending-sync" || r.result === "retries-exhausted")) {
+      local[id] = { action: r.action, state: want, result: r.result };
+      if (r.result === "local-only" && r.action === "log") receiptFor(code + "LOGGED - LOCAL ONLY");
+    }
+    render();
+  };
+  // Native -> this document when it is ready: the marks native still holds.
+  window.__signal99Sync = function (s) {
+    if (!s || !cfg || s.gen !== cfg.generation || !Array.isArray(s.marks)) return;
+    local = {};
+    s.marks.forEach(function (m) {
+      if (!m || typeof m.signalId !== "string" || (m.state !== "acked" && m.state !== "resolved")) return;
+      if (!pages[m.signalId] && serverPages) return; // no such page in the current snapshot
+      local[m.signalId] = { action: m.state === "resolved" ? "log" : "ack", state: m.state, result: m.result };
+    });
+    Object.keys(local).forEach(reconcile);
+    render();
+  };
+
+  window.addEventListener("message", function (ev) {
+    if (ev.origin === location.origin && ev.data && ev.data.type === "nativeReady") { cfg = ev.data; connect(); }
+  });
+  if (cfg) connect();
+
+  function key(type) {
+    document.getElementById(type).addEventListener("click", function () {
+      var p = current().top;
+      if (!p) return;
+      if (type === "snooze") {
+        if (effective(p) !== "ringing") return;
+        snoozedUntil[p.signalId] = Date.now() + (cfg && cfg.channelId === "demo" ? 10000 : 900000);
+      } else if (!canPress(p, type)) {
+        return; // in flight, or not valid for this state
+      }
+      // No optimistic mark: SENT appears only when native reports it started the POST,
+      // so a BUSY or refused press never leaves a wrong SENT or LOGGED behind.
+      post({ type: type, signalId: p.signalId });
+      render();
+    });
+  }
+  key("ack"); key("snooze"); key("log");
+  // Manual retry of the newest retryable write (native restarts its attempt count).
+  retryBtn.addEventListener("click", function () {
+    var p = retryQueue()[0];
+    if (!p) return;
+    var l = local[p.signalId];
+    post({ type: l.action, signalId: p.signalId }); // SENT appears only when native reports it
+    render();
+  });
+  l1.addEventListener("dblclick", function () { var p = current().top; if (p && p.link) post({ type: "openEvidence", url: p.link }); });
+  setInterval(render, 1000);
+})();
+</script>

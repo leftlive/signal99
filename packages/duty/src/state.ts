@@ -166,7 +166,13 @@ export const PAGE_SOURCE = "kiro-operator";
 
 /** What the server sanitizer will show; summaries are built to survive it unchanged. */
 export function pagerPreview(summary: string): string {
-  return summary.toUpperCase().replace(/[^A-Z0-9 \-/:().]/g, "").replace(/\s+/g, " ").trim();
+  // Keep in step with the server's hard sanitizer. The duty binary is standalone.
+  const text = summary.normalize("NFKD").replace(/\p{M}/gu, "").toUpperCase()
+    .replace(/\s/g, " ").replace(/[^A-Z0-9 \-/:().]/g, "").replace(/ +/g, " ").trim();
+  if (text.length <= 36) return text;
+  const candidate = text.slice(0, 36);
+  const boundary = candidate.lastIndexOf(" ");
+  return boundary < 0 ? candidate : candidate.slice(0, boundary);
 }
 
 export function evidenceUrl(c: Contract, anchor: "ready" | "needed"): string {

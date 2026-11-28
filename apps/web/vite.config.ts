@@ -9,6 +9,7 @@ export default defineConfig({
     proxy: {
       // Dev only: the console talks same-origin; Vite forwards /api to Hono.
       "/api": "http://localhost:8787",
+      "/evidence": "http://localhost:8787",
     },
   },
 });

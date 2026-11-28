@@ -28,9 +28,12 @@ export type WorkerEvent = { kind: "worker-stop"; agent: string; dutyId?: string;
 
 type ChannelPages = {
   pages: Map<string, PageRecord>;
+  pendingDedup: Map<string, PendingDedup>;
   operator?: Presence;
   lastWorker?: WorkerEvent;
 };
+
+type PendingDedup = { key: string; signalId: string; triage?: SignalRecord["triage"] };
 
 export const MAX_RESOLVED = 50;
 export const MAX_PENDING = 500;
@@ -52,7 +55,7 @@ export function resetPages(): void {
 function ch(channelId: string): ChannelPages {
   let c = store.get(channelId);
   if (!c) {
-    c = { pages: new Map() };
+    c = { pages: new Map(), pendingDedup: new Map() };
     store.set(channelId, c);
   }
   return c;
@@ -60,6 +63,17 @@ function ch(channelId: string): ChannelPages {
 
 export function isPending(p: PageRecord): boolean {
   return p.state !== "resolved";
+}
+
+export function findPendingPageByDedupKey(channelId: string, key: string) {
+  const channel = store.get(channelId);
+  if (!channel) return undefined;
+  for (const entry of channel.pendingDedup.values()) {
+    if (entry.key !== key) continue;
+    const page = channel.pages.get(entry.signalId);
+    if (page && isPending(page)) return { page, triage: entry.triage };
+  }
+  return undefined;
 }
 
 function evict(c: ChannelPages): void {
@@ -87,6 +101,7 @@ export function createPage(sig: SignalRecord): PageRecord | null {
   };
   if (sig.link) p.link = sig.link;
   c.pages.set(sig.id, p);
+  if (sig.dedupKey) c.pendingDedup.set(sig.id, { key: sig.dedupKey, signalId: sig.id, triage: sig.triage });
   evict(c);
   persist();
   return p;
@@ -110,13 +125,15 @@ export function resolvePage(channelId: string, signalId: string, resolution: unk
   if (resolution !== "done" && resolution !== "logged") {
     return { ok: false, status: 400, message: '`resolution` must be "done" or "logged"' };
   }
-  const p = store.get(channelId)?.pages.get(signalId);
-  if (!p) return { ok: false, status: 404, message: "no such page in this channel" };
+  const c = store.get(channelId);
+  const p = c?.pages.get(signalId);
+  if (!c || !p) return { ok: false, status: 404, message: "no such page in this channel" };
   if (p.state === "resolved") return { ok: true, page: p, changed: false };
   p.state = "resolved";
   p.resolvedAt = now().toISOString();
   p.resolution = resolution;
-  evict(store.get(channelId)!);
+  c.pendingDedup.delete(signalId);
+  evict(c);
   persist();
   return { ok: true, page: p, changed: true };
 }
@@ -213,7 +230,12 @@ export function liveness(channelId: string): LivenessSnapshot {
 
 // ---------------------------------------------------------------- persistence (REQ-93)
 
-type FileShape = { version: 1; channels: Record<string, { pages: PageRecord[]; operator?: Presence; lastWorker?: WorkerEvent }> };
+type FileShape = { version: 1; channels: Record<string, {
+  pages: Array<PageRecord & { dedupKey?: string }>;
+  pendingDedup?: PendingDedup[];
+  operator?: Presence;
+  lastWorker?: WorkerEvent;
+}> };
 
 export function configurePersistence(file: string | undefined): void {
   stateFile = file ?? null;
@@ -222,7 +244,17 @@ export function configurePersistence(file: string | undefined): void {
   if (data.version !== 1) throw new Error(`unsupported state file version in ${stateFile}`);
   for (const [id, v] of Object.entries(data.channels)) {
     const c = ch(id);
-    for (const p of v.pages) c.pages.set(p.signalId, p);
+    for (const { dedupKey, ...page } of v.pages) {
+      c.pages.set(page.signalId, page);
+      // The NAS implementation stored the key on the page without triage metadata.
+      if (dedupKey && isPending(page)) {
+        c.pendingDedup.set(page.signalId, { key: dedupKey, signalId: page.signalId });
+      }
+    }
+    for (const entry of v.pendingDedup ?? []) {
+      const page = c.pages.get(entry.signalId);
+      if (page && isPending(page)) c.pendingDedup.set(entry.signalId, entry);
+    }
     if (v.operator) c.operator = v.operator;
     if (v.lastWorker) c.lastWorker = v.lastWorker;
   }
@@ -231,7 +263,14 @@ export function configurePersistence(file: string | undefined): void {
 function persist(): void {
   if (!stateFile) return;
   const out: FileShape = { version: 1, channels: {} };
-  for (const [id, c] of store) out.channels[id] = { pages: [...c.pages.values()], operator: c.operator, lastWorker: c.lastWorker };
+  for (const [id, c] of store) {
+    out.channels[id] = {
+      pages: [...c.pages.values()],
+      pendingDedup: c.pendingDedup.size ? [...c.pendingDedup.values()] : undefined,
+      operator: c.operator,
+      lastWorker: c.lastWorker,
+    };
+  }
   const tmp = `${stateFile}.${process.pid}.tmp`;
   writeFileSync(tmp, JSON.stringify(out));
   renameSync(tmp, stateFile);

@@ -2,8 +2,8 @@
  * Hard sanitizer for the pager telegram `<CODE> <TEXT>` (40 chars total).
  * Pure function — no I/O, no side-effects. Unit-tested.
  * Implements the SIGNAL-99 pager protocol.
- *   1. Uppercase.
- *   2. Strip everything outside [A-Z0-9 -/:().].
+ *   1. Decompose with NFKD, remove marks, then uppercase.
+ *   2. Convert whitespace to spaces and strip everything outside [A-Z0-9 -/:().].
  *   3. Collapse whitespace runs to a single space; trim.
  *   4. Truncate to 36 chars (40 minus code + space), preferring the last space.
  *   5. Empty result -> { ok: false, reason: empty-after-sanitize }.
@@ -28,7 +28,7 @@ export type SanitizeResult = SanitizeOk | SanitizeDrop;
 const ALLOWED_RE = /[^A-Z0-9 \-\/:().]/g;
 
 export function sanitizePagerText(raw: string): SanitizeResult {
-  let s = raw.toUpperCase();
+  let s = raw.normalize("NFKD").replace(/\p{M}/gu, "").toUpperCase().replace(/\s/g, " ");
   s = s.replace(ALLOWED_RE, "");
   s = s.replace(/\s+/g, " ").trim();
   if (s.length === 0) {
@@ -39,9 +39,6 @@ export function sanitizePagerText(raw: string): SanitizeResult {
     const lastSpace = candidate.lastIndexOf(" ");
     s = lastSpace > 0 ? candidate.slice(0, lastSpace) : candidate;
     s = s.trim();
-  }
-  if (s.length === 0) {
-    return { ok: false, reason: "empty-after-sanitize" };
   }
   return { ok: true, text: s };
 }

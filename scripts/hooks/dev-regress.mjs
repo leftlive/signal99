@@ -18,9 +18,10 @@ import { join } from "node:path";
 
 // Fixed quick set: ACK/page state and link/operator status first, then the rest of spec 05's fast checks.
 export const SUITES = [
-  { ws: "apps/server", files: ["src/__tests__/pages.test.ts", "src/__tests__/evidence-card.test.ts", "src/__tests__/ai-status.test.ts"] },
+  { ws: "apps/server", files: ["src/__tests__/pages.test.ts", "src/__tests__/evidence-card.test.ts", "src/__tests__/ai-status.test.ts", "property.test.ts"] },
   { ws: "apps/web", files: ["src/lib/__tests__/liveness.test.ts", "src/lib/__tests__/badge.test.ts", "src/lib/__tests__/telegram.test.ts"] },
   { ws: "packages/mcp-server", files: ["src/__tests__/check-page.test.ts"] },
+  { ws: "packages/duty", files: ["src/__tests__/state.property.test.ts"] },
 ];
 
 const root = process.cwd();
@@ -45,7 +46,7 @@ for (const s of SUITES) {
     cwd: join(root, s.ws),
     encoding: "utf8",
     timeout: 120_000,
-    env: { ...process.env, CI: "1", FORCE_COLOR: "0" },
+    env: { ...process.env, CI: "1", FORCE_COLOR: "0", SIGNAL99_PBT_RUNS: "100" },
   });
   let passed = 0;
   let failed = 0;

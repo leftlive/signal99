@@ -25,6 +25,7 @@ import { ingestSignal } from "./signal-ingest.js";
 import { mountEvidence } from "./evidence-route.js";
 import { configurePersistence, createPage, listPages, liveness } from "./pages.js";
 import { mountPageRoutes } from "./page-routes.js";
+import { mountPagerRoute } from "./pager-route.js";
 import { loadOperatorToken } from "./operator-auth.js";
 
 const VERSION = "0.1.0";
@@ -272,6 +273,7 @@ if (evidenceDir) {
 // ---------------------------------------------------------------- static frontend (Day 7 deploy path)
 const webDist = join(fileURLToPath(new URL(".", import.meta.url)), "..", "..", "web", "dist");
 if (existsSync(webDist)) {
+  mountPagerRoute(app, webDist); // item #23: shared receiver, before static
   app.use("/*", serveStatic({ root: webDist }));
   console.log(`[static] serving ${webDist}`);
 } else {

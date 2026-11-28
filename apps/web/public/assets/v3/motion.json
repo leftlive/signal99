@@ -1,0 +1,135 @@
+{
+  "frameWidth": 160,
+  "frameHeight": 160,
+  "board": {
+    "asset": "blank-chalkboard.png",
+    "suggestedRect": [
+      78,
+      12,
+      47,
+      29
+    ],
+    "cardsShown": 5
+  },
+  "sharedIdle": "idle.png",
+  "playback": {
+    "minimumNonUrgentStartGapMs": 1500,
+    "coalesceSameKind": true,
+    "interruptingAction": "emergency911",
+    "reducedMotion": "show key pose"
+  },
+  "animations": {
+    "drop": {
+      "asset": "drop-strip.png",
+      "frameDurationMs": [
+        280,
+        150,
+        300,
+        300,
+        180
+      ],
+      "keyFrame": 3
+    },
+    "page200": {
+      "asset": "page200-strip.png",
+      "frameDurationMs": [
+        180,
+        160,
+        240,
+        390,
+        180
+      ],
+      "keyFrame": 3
+    },
+    "emergency911": {
+      "asset": "emergency911-strip.png",
+      "frameDurationMs": [
+        130,
+        300,
+        80,
+        440,
+        170
+      ],
+      "keyFrame": 2
+    },
+    "coffee": {
+      "asset": "coffee-strip.png",
+      "frameDurationMs": [
+        130,
+        140,
+        440,
+        110,
+        180
+      ],
+      "keyFrame": 2
+    },
+    "wiggle": {
+      "asset": "wiggle-strip.png",
+      "frameDurationMs": [
+        150,
+        90,
+        250,
+        90,
+        150
+      ],
+      "keyFrame": 2
+    },
+    "retry": {
+      "asset": "retry-strip.png",
+      "frameDurationMs": [
+        130,
+        150,
+        340,
+        300,
+        160
+      ],
+      "keyFrame": 2
+    },
+    "blocked404": {
+      "asset": "blocked404-strip.png",
+      "frameDurationMs": [
+        140,
+        160,
+        480,
+        100,
+        170
+      ],
+      "keyFrame": 2
+    },
+    "held": {
+      "asset": "held-strip.png",
+      "frameDurationMs": [
+        140,
+        200,
+        360,
+        150,
+        180
+      ],
+      "keyFrame": 2
+    },
+    "stale": {
+      "asset": "stale-strip.png",
+      "frameDurationMs": [
+        130,
+        120,
+        550,
+        120,
+        170
+      ],
+      "keyFrame": 2,
+      "holdKeyFrameWhileActive": true
+    },
+    "lost": {
+      "asset": "lost-strip.png",
+      "frameDurationMs": [
+        130,
+        120,
+        550,
+        120,
+        170
+      ],
+      "keyFrame": 2,
+      "holdKeyFrameWhileActive": true
+    }
+  }
+}

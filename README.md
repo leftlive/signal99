@@ -1,84 +1,40 @@
-# SIGNAL-99 — The 1990s Pager Protocol, Resurrected as an AI Focus Firewall
+# SIGNAL-99
 
-> 复活 90 年代「人工寻呼台 + 单向 BP 机」协议，用 AI 接线员过滤 98% 的数字噪音，
-> 只把真正要命的紧急事件压缩成 40 字符电文，发送到桌面角落的一块单向电子寻呼屏上。
->
-> *Silence everything; let only the 2% that matters beep through.*
+SIGNAL-99 brings the one-way pager to software development. A switchboard filters incoming work events and sends a short, uppercase telegram when something needs a human. Acknowledging a page records that you saw it. Resolving the page and accepting delegated work are separate actions.
 
-**Kiroween 2026 — Resurrection track.** 8-day sprint: 2026-11-26 → 2026-12-04
-(Submission deadline: Dec 4, 2026 14:00 PT = Dec 5, 2026 06:00 +08.)
+Built for the Kiroween Resurrection track.
 
-## What it is
+## Try the local demo
 
-- **The Pager Unit** — a one-way desktop pager (Document PiP pinned mini-window).
-  40-character all-caps telegrams only. Zero-Reply: ACK / SNOOZE / LOG, no reply box.
-- **The Switchboard Console** — an AI operator that triages every incoming message
-  against your natural-language shift directive, drops the noise into a graveyard,
-  and pages only what truly matters.
-- **signal99-mcp** — an MCP server so Kiro itself can page you when a long task
-  finishes or blocks on a decision (`page_user`).
-
-Four urgency codes: `911` fatal / must interrupt now · `404` blocked, needs a human ·
-`200` milestone reached · `001` high-priority human page.
-
-## Monorepo
-
-```
-apps/
-  web/        React + TypeScript + Vite + Tailwind — Switchboard Console + Pager Unit
-  server/     Node.js + Hono + TypeScript — SSE stream, webhook ingestion, triage API
-packages/
-  mcp-server/ signal99-mcp — page_user tool for Kiro (stub on Day 1, built Day 6)
-.kiro/
-  specs/      Spec-driven development (requirements → design → tasks)
-  steering/   Project constraints: design system, pager protocol, architecture guards
-  hooks/      Automation hooks (Day 2–3+)
-```
-
-## Day 1 status (2026-11-26)
-
-- [x] Monorepo skeleton, root README / LICENSE / .gitignore
-- [x] `.kiro/steering/` — design-system, pager-protocol, architecture-guards
-- [x] `.kiro/specs/01-triage-engine/` — requirements, design, tasks
-- [x] Server skeleton live: `GET /api/health`, `GET /api/stream/:channelId` (SSE:
-      `init` on connect + `heartbeat` every 15 s), `POST /api/signal/:channelId`
-      (ingest → in-memory store → SSE broadcast, triage marked `pending-stub`),
-      `GET`/`POST /api/rules/:channelId` (in-memory, one default directive)
-- [x] Web skeleton live: SSE connection status + raw signal stream (JSON list),
-      minimal Pager Unit placeholder, "send test signal" button
-- [ ] LLM triage (Day 2–3), Chaos Simulator (Day 6), MCP server (Day 6),
-      pager visuals / Web Audio / PiP (Day 4–5), public deploy (Day 7)
-
-See [`DAY1-VERIFICATION.md`](DAY1-VERIFICATION.md) for the Day 1 verification log.
-
-## Run locally (Day 1)
+Install Node.js 24, then run these commands from the repository root.
 
 ```sh
-# server (port 8787)
-cd apps/server && npm install && npm run dev
-
-# web (port 5173, proxies /api → localhost:8787)
-cd apps/web && npm install && npm run dev
+npm ci
+npm run build --workspaces
+node scripts/v4-demo.mjs
 ```
 
-No API keys needed on Day 1. No LLM calls. Nothing deployed.
+Open the loopback URL printed by the launcher. Under **Judge Test · Teletype**, choose **Sample 200** and press **SEND**. Open **EVIDENCE** in the receiver, then press **ACK** and see the page stay pending. Choose **Mark handled** on the evidence card to resolve it. The sample uses simulated input and sample evidence, delivered through the running server's webhook, local keyword triage, SSE and page store. It requires no API key.
 
-## Kiro operator + duty handoff (spec 04)
+The [demo walkthrough](docs/v4-demo.md) covers the three shift modes, the standalone receiver, and the automated browser check. The [Mac pager](apps/mac/README.md) is available as a local source build on macOS 14 or later.
 
-- `.kiro/agents/signal99-operator.json` and `signal99-worker.json`: a Kiro CLI v3 operator
-  that dispatches child sessions, reruns a failed check only if you delegated it, and pages
-  through `page_user` (one `200` when evidence is complete, one `404` when it needs you).
-- `.kiro/skills/signal99-duty-handoff/`: asks which sources to watch, when to page, and what
-  may be done on your behalf, then prints the one `init` command that grants exactly that.
-- `packages/duty`: the duty CLI that seals the contract, runs checks, plans pages, and writes
-  the evidence page that the telegram links to. ACK means "seen"; you still accept.
+The documented demo runs on loopback. Before exposing the service publicly, configure access controls and request limits. Keep public sample environments isolated from real project data and credentials.
 
-Spec: `.kiro/specs/04-operator-handoff/`. Verification: [`SPEC04-VERIFICATION.md`](SPEC04-VERIFICATION.md).
+## Kiro integration
 
-## Trust and resume (Spec 05)
+Kiro can call the `page_user` MCP tool to report a milestone or a blocker. The operator and worker profiles in [`.kiro/agents/`](.kiro/agents/) support an explicitly authorized handoff with scoped checks and a link to the result.
 
-The pager can persist acknowledgement state, track operator freshness, and reopen a duty's acceptance card. The same release adds a development regression hook for Kiro spec tasks and development turns. See the [verification summary](SPEC05-VERIFICATION.md), [browser and operator replay](docs/spec05-demo/README.md), and [development hook guide](docs/dev-hooks.md).
+- [Kiro specs](.kiro/specs/) and [project steering](.kiro/steering/)
+- [Development hooks](docs/dev-hooks.md)
+- [Operator handoff walkthrough](docs/spec04-demo/README.md)
+- [Trust and resume walkthrough](docs/spec05-demo/README.md)
 
-## License
+## Checks
 
-MIT — see [LICENSE](LICENSE).
+```sh
+npm run build --workspaces
+npm test --workspaces --if-present
+node scripts/hooks/dev-regress.mjs
+```
+
+See [LICENSE](LICENSE) for the MIT project license.

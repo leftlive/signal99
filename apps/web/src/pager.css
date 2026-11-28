@@ -1,0 +1,181 @@
+/* /pager receiver, fixed 320x220. Design tokens only (design-system.md). */
+html:has(.rx),
+body:has(.rx) {
+  margin: 0;
+  width: 320px;
+  height: 220px;
+  overflow: hidden;
+  background: #0b0c0e;
+}
+
+.rx {
+  box-sizing: border-box;
+  width: 320px;
+  height: 220px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: #14161a;
+  border: 1px solid #22252a;
+  border-radius: 2px;
+  color: #6b7280;
+  font: 10px/14px "JetBrains Mono", "IBM Plex Mono", ui-monospace, Menlo, monospace;
+  letter-spacing: 0.04em;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.rx *,
+.rx *::before {
+  box-sizing: border-box;
+}
+
+.rx-top {
+  height: 14px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  white-space: nowrap;
+}
+.rx-lamps {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.rx-lamp {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #22252a;
+}
+.rx-lamp.ok {
+  background: #84cc16;
+}
+.rx-lamp.warn {
+  background: #f59e0b;
+}
+.rx-lamp.bad,
+.rx-lamp.red {
+  background: #ef4444;
+}
+
+.rx-lcd {
+  position: relative;
+  height: 112px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  border: 1px solid #22252a;
+  border-radius: 2px;
+  background: #1a2b1c;
+  color: #84cc16;
+  font: 700 14px/18px "JetBrains Mono", "IBM Plex Mono", ui-monospace, Menlo, monospace;
+  letter-spacing: 0.02em;
+  transition: background-color 180ms ease-out, color 180ms ease-out;
+  overflow: hidden;
+}
+/* Dot-matrix grain over the LCD (design-system: radial dot mask). */
+.rx-lcd::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(circle, transparent 60%, rgba(11, 12, 14, 0.22) 61%) 0 0 / 2px 2px;
+}
+.rx-lcd.lit {
+  background: #84cc16;
+  color: #0f1a11;
+}
+.rx-lcd.amber {
+  background: #f59e0b;
+  color: #1c1206;
+}
+.rx-lcd.ringing.lit {
+  background: #9ee44a;
+}
+.rx-lcd-text {
+  overflow-wrap: break-word;
+  word-break: normal;
+  max-height: 72px;
+  overflow: hidden;
+}
+.rx-lcd-foot {
+  display: flex;
+  justify-content: space-between;
+  font: 700 10px/14px "JetBrains Mono", "IBM Plex Mono", ui-monospace, Menlo, monospace;
+  letter-spacing: 0.06em;
+}
+
+.rx-nav {
+  height: 22px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.rx-pending {
+  flex: 1;
+  text-align: center;
+  color: #e6e8ec;
+}
+
+.rx-btn {
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 8px;
+  background: #0b0c0e;
+  color: #e6e8ec;
+  border: 1px solid #22252a;
+  border-radius: 2px;
+  font: 700 10px/1 "JetBrains Mono", "IBM Plex Mono", ui-monospace, Menlo, monospace;
+  letter-spacing: 0.08em;
+  text-decoration: none;
+  cursor: pointer;
+}
+.rx-btn:hover:not(:disabled) {
+  border-color: #6b7280;
+}
+.rx-btn:active:not(:disabled) {
+  background: #22252a;
+}
+.rx-btn:disabled,
+.rx-btn.off {
+  color: #4b5563;
+  cursor: default;
+}
+.rx-btn.sm {
+  width: 24px;
+  padding: 0;
+}
+.rx-btn.ev {
+  width: 96px;
+}
+.rx-keys {
+  height: 28px;
+  display: flex;
+  gap: 8px;
+}
+.rx-btn.key {
+  flex: 1;
+  height: 28px;
+  font-size: 11px;
+  letter-spacing: 0.12em;
+}
+
+/* The judge slot is narrow. The shared receiver keeps its standalone and native sizes. */
+@media (max-width: 319px) {
+  html:has(.rx[data-host="embed"]),
+  body:has(.rx[data-host="embed"]),
+  .rx[data-host="embed"] {
+    width: 100%;
+  }
+  .rx[data-host="embed"] { padding: 6px; }
+  .rx[data-host="embed"] .rx-top { font-size: 9px; letter-spacing: 0; }
+  .rx[data-host="embed"] .rx-model { max-width: 39px; overflow: hidden; }
+  .rx[data-host="embed"] .rx-lcd-foot { font-size: 9px; letter-spacing: 0; }
+  .rx[data-host="embed"] .rx-btn.ev { width: auto; padding-inline: 4px; }
+  .rx[data-host="embed"] .rx-btn.sm { flex: 0 0 18px; }
+  .rx[data-host="embed"] .rx-btn.key { min-width: 0; padding-inline: 3px; }
+}

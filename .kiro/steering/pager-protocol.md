@@ -34,9 +34,10 @@ then the text.
 Applied to **every** PASS decision after the LLM (or fallback engine) returns,
 before broadcast:
 
-1. Uppercase the text.
-2. Strip every character outside `[A-Z0-9 \-/:().]` (emoji, CJK, control
-   characters, quotes, newlines → removed, never escaped into the LCD).
+1. Apply Unicode compatibility decomposition (NFKD), remove combining
+   marks, then uppercase. For example, `café` becomes `CAFE`.
+2. Convert whitespace, including tabs and line breaks, to ASCII spaces,
+   then strip every character outside `[A-Z0-9 \-/:().]`.
 3. Collapse whitespace runs to a single space; trim.
 4. Hard-truncate to 36 characters (40 minus the 3-digit code and its
    space). Truncation must not split in a way that leaves a dangling partial
@@ -44,6 +45,15 @@ before broadcast:
    chars, else cut at 36.
 5. If the result is empty after sanitizing, the message is DROPPED with
    reason `empty-after-sanitize` (never page a blank screen).
+
+## Deduplication
+
+A channel's dedup key suppresses a repeat signal while its original page
+is ringing or ACKed, even after the original signal leaves the recent
+signal window. With page persistence configured, this continues across
+restart. Resolving the page releases its pending key. A repeat can still
+be suppressed by the original signal's presence in the recent window or
+by an in-flight ingest.
 
 ## Zero-Reply
 

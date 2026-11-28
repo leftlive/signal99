@@ -12,7 +12,7 @@ import {
 } from "./store.js";
 import { aiStatus, applyHardSanitizer, effectiveMode, triage, type TriageOutcome } from "./triage.js";
 import { evidenceLinkChannelOk } from "./evidence-route.js";
-import { createPage } from "./pages.js";
+import { createPage, findPendingPageByDedupKey } from "./pages.js";
 
 const VALID_CODES = ["911", "404", "200", "001"];
 
@@ -62,7 +62,7 @@ export function validateDedupKey(raw: unknown): { ok: true; key?: string } | { o
 
 let signalCounter = 0;
 
-function duplicateOf(channelId: string, sig: SignalRecord): IngestResult {
+function duplicateOf(channelId: string, sig: Pick<SignalRecord, "id" | "triage">): IngestResult {
   return {
     status: 202,
     body: { id: sig.id, channelId, queued: false, triage: sig.triage, duplicate: true },
@@ -90,8 +90,22 @@ export async function ingestSignal(channelId: string, body: unknown): Promise<In
 
   const ch = getOrCreateChannel(channelId);
 
-  // Dedup (REQ-77): already stored, or still being triaged by a concurrent call.
+  // Pending pages outlive the signal window (REQ-141). Keep REQ-77's
+  // window and in-flight checks for signals without a pending page.
   if (dedup.key) {
+    const pendingPage = findPendingPageByDedupKey(channelId, dedup.key);
+    if (pendingPage) {
+      const { page } = pendingPage;
+      const triage = pendingPage.triage ?? {
+        decision: "PASS",
+        urgency_code: page.code as TriageOutcome["urgency_code"],
+        pager_text: page.text,
+        reason: "duplicate of a pending page",
+        mode: effectiveMode(),
+      };
+      console.log(`[dedup] ${page.signalId} duplicate key (pending page), not re-broadcast`);
+      return duplicateOf(channelId, { id: page.signalId, triage });
+    }
     const stored = findByDedupKey(ch, dedup.key);
     if (stored) {
       console.log(`[dedup] ${stored.id} duplicate key, not re-broadcast`);
