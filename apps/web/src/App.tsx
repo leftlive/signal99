@@ -5,13 +5,15 @@ import Chalkboard, { pageBoardEntries } from "./components/Chalkboard";
 import { triageBadge } from "./components/Header";
 import * as audio from "./lib/audio";
 import { actions, idleStage, stageCaption, startDan, watchDanVisibility, type DanAction } from "./lib/danMotion";
-import { channelLabel, channelOf, crewReceiptOf, evidenceOf, type PagerPage } from "./lib/pagerModel";
+import { channelLabel, channelOf, crewReceiptOf, crewSessionKeyOf, evidenceOf, type PagerPage } from "./lib/pagerModel";
 import { closePipWindow, isPipSupported, openPipWindow, type PipWindow } from "./lib/pip";
 import { useTransmitter, type Rules, type Signal } from "./lib/useTransmitter";
 import { triageClientName } from "./lib/health";
+import { crewCodeNames, crewLabels as words } from "./lib/crewLabels";
+import { useCrewWatch } from "./lib/useCrewWatch";
+import CrewFirstRun from "./components/CrewFirstRun";
 import "./v4.css";
 
-import { crewChannelLabel } from "../../../crew-app/channel.mjs";
 import { shiftPresets as presets, shiftPresetIndex } from "../../server/src/shift-presets";
 
 const detents = presets.slice(0, 3);
@@ -36,6 +38,8 @@ const pageActions = { "911": "emergency911", "404": "blocked404", "200": "page20
 const rfArcs = ["M10 9 Q18 18 10 27", "M16 5 Q26 18 16 31", "M22 2 Q34 18 22 34"];
 const sampleContent = "Slug fix complete: tests green";
 const scaleOf = (showTests: boolean) => Math.max(0.75, Math.min(innerWidth / 1280, (innerHeight - (showTests ? testStripHeight : 0)) / 720));
+// Crew's app area is narrower than a browser tab and the panel has no receiver bay, so it may shrink further.
+const crewScaleOf = () => Math.max(0.55, Math.min(innerWidth / 1260, innerHeight / 720));
 
 function Lamp({ label, value, tone, blink = false, testId }: { label: string; value: string; tone: string; blink?: boolean; testId?: string }) {
   return <div className="status-led-row">
@@ -72,11 +76,14 @@ async function postJson<T>(url: string, body: object): Promise<T> {
 export default function App({ crew = false }: { crew?: boolean } = {}) {
   const query = new URLSearchParams(location.search);
   const channel = channelOf(location.search);
+  // Crew shows the same panel with plain-language words. Other hosts keep the instrument labels.
+  const t = (instrument: string, plain: string) => (crew ? plain : instrument);
   const demo = !crew && query.get("demo") === "1" && channel === "demo";
   const diag = !crew && query.get("diag") === "1";
   const [stage, setStage] = useState(!crew && query.get("stage") === "1");
   const showTests = demo && !stage && query.get("console") !== "1" && query.get("embed") !== "1";
-  const [scale, setScale] = useState(() => scaleOf(showTests));
+  const fit = () => (crew ? crewScaleOf() : scaleOf(showTests));
+  const [scale, setScale] = useState(fit);
   const backupKey = `signal99:shift-backup:v1:${channel}`;
   const [backup, setBackup] = useState(() => readShiftBackup(backupKey));
   const [overlay, setOverlay] = useState<"shift" | "connect" | "ledger" | "decision" | "worker" | "diag">();
@@ -139,15 +146,24 @@ export default function App({ crew = false }: { crew?: boolean } = {}) {
   });
   const workerHref = workerEvidence ? evidenceOf(workerEvidence, channel, location.origin) : null;
   const linkOk = standby.link === "ok";
+  const watchSummary = useCrewWatch(channel, crew);
+  // Tell the Crew page around this panel whether the link and the AI filter are healthy.
+  useEffect(() => {
+    if (!crew || window.parent === window) return;
+    try { window.parent.postMessage({ type: "signal99:health", channel, health, connected: linkOk }, "*"); }
+    catch { /* A cross-origin parent may refuse the message. */ }
+  }, [crew, channel, health, linkOk]);
   const pulse = linkOk && transmission && pageById.get(transmission.id)?.state === "ringing" ? transmission : undefined;
-  const mode = health ? triageBadge(health, "") : "—";
+  const crewFilter = ({ ready: "READY", unverified: "READY", checking: "CHECKING", missing: "NOT INSTALLED", login: "SIGN IN NEEDED", failed: "NOT ANSWERING", restricted: "CAN'T BE USED" } as Record<string, string>)[health?.ai?.setup ?? ""];
+  const mode = health ? (crew && crewFilter ? `${triageClientName(health.ai?.client).toUpperCase()} ${crewFilter}` : triageBadge(health, "")) : "—";
   const client = triageClientName(health?.ai?.client);
-  const narrowSetup = scale === 0.75;
+  const narrowSetup = crew ? scale === 0.55 : scale === 0.75;
   const verification = signals.find((signal) => signal.id === connectSignal);
   const currentPreset = shiftPresetIndex(rules?.directive);
   const selectedPreset = rules?.active && currentPreset < detents.length ? currentPreset : -1;
   const shiftPosition = selectedPreset >= 0 ? presets[selectedPreset].label.toUpperCase()
     : !rules ? "—" : !rules.active ? "INACTIVE" : currentPreset === 3 ? "AFTER HOURS" : "CUSTOM";
+  const crewShiftNote = !rules ? "Loading your rules…" : rules.active === false ? words.shiftHint[0] : selectedPreset >= 0 ? words.shiftHint[selectedPreset] : currentPreset === 3 ? words.shiftAfterHours : words.shiftCustom;
   const shiftNote = rules?.active === false ? "The default Deep work policy is active." : "New inbound events use the saved channel directive.";
   const operationalSignals = signals.filter((signal) => !signal.demonstration);
   const sentCount = operationalSignals.filter((signal) => signal.triage.decision === "PASS").length;
@@ -171,7 +187,7 @@ export default function App({ crew = false }: { crew?: boolean } = {}) {
   }, [overlay]);
 
   useEffect(() => {
-    const resize = () => setScale(scaleOf(showTests));
+    const resize = () => setScale(fit());
     resize();
     window.addEventListener("resize", resize);
     return () => window.removeEventListener("resize", resize);
@@ -213,6 +229,15 @@ export default function App({ crew = false }: { crew?: boolean } = {}) {
   function open(menu: typeof overlay) {
     previousFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setOverlay(menu);
+  }
+
+  async function pageAction(page: PagerPage, action: "ack" | "resolve") {
+    try {
+      await fetch(`/api/pages/${encodeURIComponent(channel)}/${encodeURIComponent(page.signalId)}/${action}`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(action === "resolve" ? { resolution: "logged" } : {}),
+      });
+    } catch { /* The live stream reconciles the state. */ }
   }
 
   function setStageMode(enabled: boolean) {
@@ -316,7 +341,7 @@ export default function App({ crew = false }: { crew?: boolean } = {}) {
       const data = await response.json();
       if (response.status === 409) {
         setRules(data.rules);
-        setShiftStatus("Another tab updated this channel. Reload the current directive before saving.");
+        setShiftStatus(crew ? "Another window changed the rules. Load the latest rule before saving." : "Another tab updated this channel. Reload the current directive before saving.");
         return;
       }
       if (!response.ok) throw new Error(data.message ?? `HTTP ${response.status}`);
@@ -331,7 +356,7 @@ export default function App({ crew = false }: { crew?: boolean } = {}) {
       setRules(data.rules);
       setOverlay(undefined);
     } catch (error) {
-      setShiftStatus(`Shift update failed · ${String(error)}`);
+      setShiftStatus(`${t("Shift update failed", "Could not save the rules")} · ${String(error)}`);
     } finally {
       setSaving(false);
     }
@@ -344,49 +369,49 @@ export default function App({ crew = false }: { crew?: boolean } = {}) {
     try {
       const result = await postJson<{ id: string }>(webhook, { source: "setup-check", content: "SIGNAL-99 synthetic inbox check." });
       setConnectSignal(result.id);
-      setConnectStatus("HTTP 202 · received");
+      setConnectStatus(crew ? "Received" : "HTTP 202 · received");
     } catch (error) { setConnectStatus("Submission failed · " + String(error)); }
   }
   const curl = `curl -X POST '${webhook}' -H 'Content-Type: application/json' \\\n  -d '{"source":"setup-check","content":"SIGNAL-99 synthetic inbox check."}'`;
 
   const menuPanel = overlay && <section className={`crt-overlay open${narrowSetup ? " setup-viewport" : ""}`} role="dialog" aria-labelledby="menu-title">
-      <div className="crt-ov-head"><span id="menu-title">{{ shift: "Shift rules", connect: "Connect source", ledger: "Evidence ledger", decision: "Triage decision", worker: "Kiro session", diag: "Sprite diagnostics" }[overlay]}</span>
+      <div className="crt-ov-head"><span id="menu-title">{(crew ? words.overlayTitles : { shift: "Shift rules", connect: "Connect source", ledger: "Evidence ledger", decision: "Triage decision", worker: "Kiro session", diag: "Sprite diagnostics" })[overlay]}</span>
         <button className="crt-ov-close" ref={close} onClick={() => setOverlay(undefined)}>CLOSE [ESC]</button></div>
       <div className="crt-ov-body">
         {overlay === "shift" && <form className="ov-box" onSubmit={(event) => { event.preventDefault(); void saveShift(directiveDraft.trim(), true); }}>
-          <label className="ov-label" htmlFor="directive">Shift directive</label>
-          <select aria-label="Load shift preset" className="ov-select" value={presets[shiftPresetIndex(directiveDraft)]?.label ?? ""} onChange={(event) => setDirectiveDraft(presets.find((item) => item.label === event.target.value)?.directive ?? directiveDraft)}>
-            <option value="" disabled>Custom directive</option>{presets.map((item) => <option key={item.label}>{item.label}</option>)}
+          <label className="ov-label" htmlFor="directive">{t("Shift directive", words.directiveLabel)}</label>
+          <select aria-label={t("Load shift preset", words.presetPicker)} className="ov-select" value={presets[shiftPresetIndex(directiveDraft)]?.label ?? ""} onChange={(event) => setDirectiveDraft(presets.find((item) => item.label === event.target.value)?.directive ?? directiveDraft)}>
+            <option value="" disabled>{t("Custom directive", words.customRule)}</option>{presets.map((item) => <option key={item.label}>{item.label}</option>)}
           </select>
           <textarea id="directive" rows={4} maxLength={2048} value={directiveDraft} onChange={(event) => setDirectiveDraft(event.target.value)} />
-          <p className="ov-note">{directiveNote}</p>
+          <p className="ov-note">{crew ? words.directiveNote : directiveNote}</p>
           {rules && selectedPreset < 0 && (directiveDraft.trim() !== rules.directive || !rules.active) && <p className="ov-note">
-            Activating this shift keeps a backup of the previous {shiftPosition.toLowerCase()} directive for this channel.
+            {crew ? "Saving keeps your previous rule so you can go back to it." : `Activating this shift keeps a backup of the previous ${shiftPosition.toLowerCase()} directive for this channel.`}
           </p>}
-          <button className="ov-btn primary" disabled={!linkOk || !rules || saving || !directiveDraft.trim()}>Activate shift</button>
+          <button className="ov-btn primary" disabled={!linkOk || !rules || saving || !directiveDraft.trim()}>{t("Activate shift", words.activate)}</button>
           {backup && <div className="shift-backup">
-            <details><summary>Previous channel directive{backup.active ? "" : " (inactive)"}</summary><p>{backup.directive}</p></details>
+            <details><summary>{t("Previous channel directive", "Your previous rule")}{backup.active ? "" : " (off)"}</summary><p>{backup.directive}</p></details>
             <button className="ov-btn" type="button" disabled={!linkOk || !rules || saving || (backup.directive === rules.directive && backup.active === rules.active)}
-              onClick={() => void saveShift(backup.directive, backup.active)}>Restore previous directive</button>
+              onClick={() => void saveShift(backup.directive, backup.active)}>{t("Restore previous directive", words.restoreBackup)}</button>
           </div>}
           <p role="status">{shiftStatus}</p>
           {rules && ruleSnapshot && (rules.directive !== ruleSnapshot.directive || rules.active !== ruleSnapshot.active) &&
-            <button className="ov-btn" type="button" onClick={() => editShift(rules.directive)}>Reload current directive</button>}
+            <button className="ov-btn" type="button" onClick={() => editShift(rules.directive)}>{t("Reload current directive", words.reloadDirective)}</button>}
         </form>}
         {overlay === "connect" && <div className="ov-grid-2">
-          <div className="ov-box"><h2 className="ov-label">Ordinary inbound · {client}</h2><p role="status">{mode}</p>
-            <p>Channel <strong>{channel}</strong> · {shiftPosition}</p>
-            {rules && <details><summary>Current channel directive</summary><p>{rules.directive}</p></details>}
+          <div className="ov-box"><h2 className="ov-label">{crew ? words.connectTitle(client) : `Ordinary inbound · ${client}`}</h2><p role="status">{mode}</p>
+            <p>{crew ? <>Rule in use: <strong>{shiftPosition}</strong></> : <>Channel <strong>{channel}</strong> · {shiftPosition}</>}</p>
+            {rules && <details><summary>{t("Current channel directive", "The rule in full")}</summary><p>{rules.directive}</p></details>}
             <p>{crew
-              ? "Use the SIGNAL-99 sidebar setup to authorize the selected client on this Crew gateway."
-              : "Ask the SIGNAL-99 Skill to authorize and verify the selected client in its dedicated profile."}</p>
-            <h2 className="ov-label">Verify inbound triage</h2>
-            <p>HTTP 202 confirms receipt. The current rule may turn the test event into a page.</p>
-            <button className="ov-btn" type="button" onClick={() => void verifyInbox()} disabled={!linkOk || connectStatus === "Submitting…"}>Send inbound test</button>
+              ? words.connectSignIn
+              : "Ask the SIGNAL-99 Skill to sign in and verify the selected client."}</p>
+            <h2 className="ov-label">{t("Verify inbound triage", "Try it with a sample event")}</h2>
+            <p>{crew ? "Your rules decide whether the sample becomes a page or is filtered out." : "HTTP 202 confirms receipt. The current rule may turn the test event into a page."}</p>
+            <button className="ov-btn" type="button" onClick={() => void verifyInbox()} disabled={!linkOk || connectStatus === "Submitting…"}>{t("Send inbound test", words.sendTest)}</button>
             <p role="status">{connectStatus}{connectSignal && ` · ${verification?.triage.decision ?? "PENDING"} · ${connectSignal}`}</p>
-            {verification && <button className="ov-btn" type="button" onClick={() => { setSelectedId(verification.id); open("decision"); }}>View test result</button>}
-            <details><summary>Webhook command</summary><pre className="ov-code">{curl}</pre><Copy text={curl} /></details></div>
-          {crew ? <div className="ov-box"><h2 className="ov-label">Verify direct delivery</h2><p>Open Receiver, then Open Pager Chat. Ask for “Send 200 SIGNAL-99 READY” and approve the page in Crew.</p></div> : <div className="ov-box"><h2 className="ov-label">Kiro MCP</h2><p>Point the signal99 MCP server at this server and channel. Call <code>page_user</code> to submit an event for triage. The local operator session supports explicitly addressed pages.</p>
+            {verification && <button className="ov-btn" type="button" onClick={() => { setSelectedId(verification.id); open("decision"); }}>{t("View test result", words.viewTest)}</button>}
+            <details><summary>{t("Webhook command", words.curlSummary)}</summary><pre className="ov-code">{curl}</pre><Copy text={curl} /></details></div>
+          {crew ? <div className="ov-box"><h2 className="ov-label">Other ways to send events</h2><p>Ask Dan in his chat to hook up Codex, Claude Code or a CI job. Setup &amp; connections above the panel also lists them.</p></div> : <div className="ov-box"><h2 className="ov-label">Kiro MCP</h2><p>Point the signal99 MCP server at this server and channel. Call <code>page_user</code> to submit an event for triage. The local operator session supports explicitly addressed pages.</p>
             <pre className="ov-code">{`SIGNAL99_WEBHOOK_URL=${webhook}`}</pre><Copy text={`SIGNAL99_WEBHOOK_URL=${webhook}`} /></div>}
         </div>}
         {overlay === "ledger" && <div className="ov-box">
@@ -396,18 +421,22 @@ export default function App({ crew = false }: { crew?: boolean } = {}) {
           {evidence && <a className="ov-btn" href={evidence} target="_blank" rel="noopener noreferrer">Open evidence</a>}
         </div>}
         {overlay === "decision" && selected && <div className="ov-box">
-          <h2 className="ov-label">{selected.triage.decision === "PASS" ? `PAGE ${selected.triage.urgency_code}` : selected.triage.decision} · {sourceLabel(selected)}</h2>
+          <h2 className="ov-label">{selected.triage.decision === "PASS" ? (crew ? `SENT TO YOU · ${selected.triage.urgency_code}` : `PAGE ${selected.triage.urgency_code}`) : crew ? ({ DROP: "FILTERED OUT", PENDING: "WAITING" } as Record<string, string>)[selected.triage.decision] ?? selected.triage.decision : selected.triage.decision} · {sourceLabel(selected)}</h2>
           <p className="ov-prose">{selected.content}</p><p className="ov-note">{selected.triage.reason}</p>
           {selected.triage.decision === "PENDING" && selected.triage.reason.includes("retry available") && <button className="ov-btn" onClick={async () => {
             try {
               const result = await fetch(`/api/analysis/${encodeURIComponent(channel)}/${selected.id}/retry`, { method: "POST" });
-              setShiftStatus(result.ok ? "Triage retry queued." : "Retry is unavailable.");
+              setShiftStatus(result.ok ? t("Triage retry queued.", "Trying again.") : t("Retry is unavailable.", "Trying again is not possible right now."));
             } catch { setShiftStatus("Retry is unavailable."); }
-          }}>Retry triage</button>}
+          }}>{t("Retry triage", words.retry)}</button>}
           {selected.triage.decision === "PENDING" && shiftStatus && <p role="status">{shiftStatus}</p>}
-          <p className="ov-note tabular">{selected.id} · {pageStatus(selectedPage) || "NO PAGE"}</p>
+          <p className="ov-note tabular">{crew ? (pageStatus(selectedPage) || "NOT SENT TO YOU") : `${selected.id} · ${pageStatus(selectedPage) || "NO PAGE"}`}</p>
           {evidence && <a className="ov-btn" href={evidence} target="_blank" rel="noopener noreferrer">Open evidence</a>}
-          {receipt && <a className="ov-btn" href={receipt} target="_blank" rel="noopener noreferrer">Open receipt</a>}
+          {receipt && <a className="ov-btn" href={receipt} target="_blank" rel="noopener noreferrer">{t("Open receipt", "Open the delivery receipt")}</a>}
+          {crew && crewSessionKeyOf(selectedPage) && <button className="ov-btn" type="button"
+            onClick={() => window.parent.postMessage({ type: "signal99:open-session", key: crewSessionKeyOf(selectedPage) }, "*")}>{words.openChat}</button>}
+          {crew && selectedPage?.state === "ringing" && <button className="ov-btn" type="button" onClick={() => void pageAction(selectedPage, "ack")}>{words.ack}</button>}
+          {crew && selectedPage && selectedPage.state !== "resolved" && <button className="ov-btn" type="button" onClick={() => void pageAction(selectedPage, "resolve")}>{words.log}</button>}
         </div>}
         {overlay === "worker" && worker && <div className="ov-box">
           <h2 className="ov-label">{worker.agent} · {worker.status ?? "Stopped"}</h2>
@@ -420,13 +449,13 @@ export default function App({ crew = false }: { crew?: boolean } = {}) {
       </div>
     </section>;
 
-  return <main className={`v4${scale === 0.75 ? " allow-pan" : ""}`} data-stage={stage ? "1" : "0"} data-formal
+  return <main className={`v4${narrowSetup ? " allow-pan" : ""}${crew ? " crew-panel" : ""}`} data-stage={stage ? "1" : "0"} data-formal
     onPointerDownCapture={() => motion.current?.activity()} onKeyDownCapture={() => motion.current?.activity()}>
     {narrowSetup && <>
-      <nav className="narrow-setup-bar" aria-label="Exchange setup" inert={!!overlay}>
-        <button className="util-btn util-primary" disabled={!rules} onClick={() => editShift(rules?.directive ?? presets[0].directive)}>Shift rules</button>
-        <button className="util-btn" onClick={() => open("connect")}>Connect</button>
-        <a href={receiverSrc.replace("&embed=1", "")} target="_blank" rel="noopener noreferrer">Open Receiver</a>
+      <nav className="narrow-setup-bar" aria-label={t("Exchange setup", "Panel controls")} inert={!!overlay}>
+        <button className="util-btn util-primary" disabled={!rules} onClick={() => editShift(rules?.directive ?? presets[0].directive)}>{t("Shift rules", words.navShift)}</button>
+        <button className="util-btn" onClick={() => open("connect")}>{t("Connect", words.navConnect)}</button>
+        {!crew && <a href={receiverSrc.replace("&embed=1", "")} target="_blank" rel="noopener noreferrer">Open Receiver</a>}
       </nav>
       {menuPanel}
     </>}
@@ -438,17 +467,18 @@ export default function App({ crew = false }: { crew?: boolean } = {}) {
       <button className="stage-btn" onClick={() => motion.current?.stopPreview()} disabled={dan.phase !== "preview"}>Stop</button>
       <button className="stage-btn" onClick={() => setStageMode(false)}>Exit stage</button>
     </div>}
+    {crew && watchSummary && !watchSummary.on && <CrewFirstRun channel={channel} linkOk={linkOk} onAudioGesture={() => { if (soundRef.current) audio.unlock(); }} />}
     <div className="formal-board-shelf" inert={!!overlay}>
       <Chalkboard entries={boardEntries} onOpen={openBoardDecision} inline />
     </div>
     <div className="viewport-shell" inert={narrowSetup && !!overlay}>
       <div className="canvas-16x9" id="canvas-16x9" style={{ transform: `scale(${scale})` }}>
         <div className="bench-topbar" hidden={narrowSetup}><nav className="corner-utils" aria-label="Instrument utilities">
-          <button className="util-btn util-primary" disabled={!rules} onClick={() => editShift(presets[currentPreset]?.directive ?? rules?.directive ?? presets[0].directive)}>Shift rules</button>
+          <button className="util-btn util-primary" disabled={!rules} onClick={() => editShift(presets[currentPreset]?.directive ?? rules?.directive ?? presets[0].directive)}>{t("Shift rules", words.navShift)}</button>
           <span className="util-sep" aria-hidden="true" />
-          <button className="util-btn" onClick={() => open("connect")}>Connect</button>
+          <button className="util-btn" onClick={() => open("connect")}>{t("Connect", words.navConnect)}</button>
           <span className="util-sep" aria-hidden="true" />
-          <button className="util-btn" aria-pressed={sound} onClick={toggleSound}>{sound ? "Sound" : "Muted"}</button>
+          <button className="util-btn" aria-pressed={sound} onClick={toggleSound}>{crew ? (sound ? words.navSoundOn : words.navSoundOff) : sound ? "Sound" : "Muted"}</button>
           <span className="util-sep" aria-hidden="true" />
           {!crew && <button className="util-btn" onClick={() => setStageMode(true)}>Stage</button>}
           <span className="util-sep" aria-hidden="true" />
@@ -457,30 +487,36 @@ export default function App({ crew = false }: { crew?: boolean } = {}) {
             <button className="util-btn" aria-pressed={!!pipWindow} onClick={() => void togglePip()}>PiP</button></>}
         </nav></div>
         <div className="bench-row">
-          <section className="tx-chassis" aria-label="SIGNAL-99 Server Transmitter">
+          <section className="tx-chassis" aria-label={t("SIGNAL-99 Server Transmitter", words.panelName)}>
             {["tl", "tr", "bl", "br"].map((corner) => <span key={corner} className={`screw ${corner}`} aria-hidden="true" />)}
             <div className="tx-antenna-assembly" data-tx-tone={pulse?.code ?? "none"} data-broken={!linkOk} aria-hidden="true">
               {["mount-plate", "collar", "rod", "mast", "mast-ring", "tip"].map((part) => <div key={part} className={`ant-${part}`} />)}
             </div>
             <div className="tx-nameplate">
-              <div className="tx-brand-group"><h1 className="tx-brand">SIGNAL-99</h1><span className="tx-model-tag">TX-01 // SERVER TRANSMITTER</span></div>
+              <div className="tx-brand-group"><h1 className="tx-brand">SIGNAL-99</h1><span className="tx-model-tag">{t("TX-01 // SERVER TRANSMITTER", words.modelTag)}</span></div>
               <div className="tx-freq-tag tabular">
-                <span title={channel}>{crew ? crewChannelLabel(channel).toUpperCase() : channel === "demo" ? channelLabel(channel) : `CH: ${channel}`}</span>
-                <span>152.480 MHz</span>
-                <span>{demo ? "SAMPLE DEMO" : "LIVE WEBHOOK"}</span>
+                {crew ? <>
+                  <span>{words.where}</span>
+                  <span>{watchSummary?.on ? words.watching(watchSummary.watching, watchSummary.binned).toUpperCase() : words.watchOff.toUpperCase()}</span>
+                  <span>{words.mode}</span>
+                </> : <>
+                  <span title={channel}>{channel === "demo" ? channelLabel(channel) : `CH: ${channel}`}</span>
+                  <span>152.480 MHz</span>
+                  <span>{demo ? "SAMPLE DEMO" : "LIVE WEBHOOK"}</span>
+                </>}
               </div>
             </div>
             <div className="crt-bezel">
               <div className="crt-screen">
-                <aside className="crt-incoming" aria-label="Incoming signal wire" inert={!!overlay}>
-                  <div className="crt-strip-head"><span>INCOMING</span><span className="crt-strip-count tabular">{signals.length} {signals.length === 1 ? "signal" : "signals"}</span></div>
+                <aside className="crt-incoming" aria-label={t("Incoming signal wire", words.incomingAria)} inert={!!overlay}>
+                  <div className="crt-strip-head"><span>{t("INCOMING", words.incoming)}</span><span className="crt-strip-count tabular">{crew ? words.incomingCount(signals.length) : `${signals.length} ${signals.length === 1 ? "signal" : "signals"}`}</span></div>
                   <div className="incoming-feed">
-                    {!signals.length && <p className="wire-empty">{linkOk ? "Awaiting webhook signals." : "Connecting to the carrier…"}</p>}
+                    {!signals.length && <p className="wire-empty">{crew ? (linkOk ? words.incomingEmpty : words.incomingConnecting) : linkOk ? "Awaiting webhook signals." : "Connecting to the carrier…"}</p>}
                     {signals.map((signal) => {
                       const passed = signal.triage.decision === "PASS";
                       return <button key={signal.id} className={`in-row${selected?.id === signal.id ? " selected" : ""}`}
                         data-outcome={passed ? "PAGE" : signal.triage.decision} data-signal-id={signal.id} onClick={() => setSelectedId(signal.id)}>
-                        <span className="in-tag">{passed ? signal.triage.urgency_code : signal.triage.decision}</span>
+                        <span className="in-tag" title={crew && passed ? crewCodeNames[signal.triage.urgency_code] : undefined}>{passed ? signal.triage.urgency_code : crew ? ({ DROP: "SKIP", PENDING: "WAIT" } as Record<string, string>)[signal.triage.decision] ?? signal.triage.decision : signal.triage.decision}</span>
                         <span className="in-body">
                           <span className="in-meta"><span>{sourceLabel(signal)}</span><time className="tabular" dateTime={signal.receivedAt}>{signal.receivedAt.slice(11, 16)}Z</time></span>
                           <span className="in-text">{signal.content}</span>
@@ -491,9 +527,9 @@ export default function App({ crew = false }: { crew?: boolean } = {}) {
                     })}
                   </div>
                 </aside>
-                <div className="crt-exchange" aria-label="The Exchange" inert={!!overlay}>
+                <div className="crt-exchange" aria-label={t("The Exchange", words.stageAria)} inert={!!overlay}>
                   <div className="exchange-head">
-                    <div className="exchange-head-left">THE EXCHANGE</div>
+                    <div className="exchange-head-left">{t("THE EXCHANGE", words.stageHead)}</div>
                     {diag && <button className="ov-btn" onClick={() => open("diag")}>DIAG · {frame.action.toUpperCase()}</button>}
                   </div>
                   <div className="dan-stage-wrap">
@@ -512,8 +548,8 @@ export default function App({ crew = false }: { crew?: boolean } = {}) {
                     open("decision");
                   }} disabled={!stageSignal}>
                     <span className="dec-badge" data-tone={stageSignal?.triage.decision === "PASS" ? stageSignal.triage.urgency_code : "neutral"}>{title}</span>
-                    <span className="dec-summary">{stageSignal?.triage.reason ?? "Waiting for an incoming signal"}</span>
-                    <span className="dec-mode-lat tabular">{stageSignal ? stageSignal.triage.mode === "explicit" ? "DIRECT" : stageSignal.triage.mode === "pending" ? `AWAITING ${client.toUpperCase()}` : triageClientName(stageSignal.triage.mode).toUpperCase() : "—"}{latency !== undefined ? ` · ${latency}ms RTT` : ""}</span>
+                    <span className="dec-summary">{stageSignal?.triage.reason ?? (crew ? words.decisionEmpty : "Waiting for an incoming signal")}</span>
+                    <span className="dec-mode-lat tabular">{stageSignal ? stageSignal.triage.mode === "explicit" ? "DIRECT" : stageSignal.triage.mode === "pending" ? (crew ? words.decisionAwaiting(client) : `AWAITING ${client.toUpperCase()}`) : triageClientName(stageSignal.triage.mode).toUpperCase() : "—"}{latency !== undefined ? ` · ${latency}ms RTT` : ""}</span>
                   </button>
                 </div>
                 {!narrowSetup && menuPanel}
@@ -521,17 +557,20 @@ export default function App({ crew = false }: { crew?: boolean } = {}) {
             </div>
             <div className="deck-seam" aria-hidden="true" />
             <div className="hw-deck" aria-label="Hardware control deck">
-              <Module label="STATUS" meta="TX-01"><div className="status-led-stack">
-                <Lamp label="LINK" value={linkOk ? "OK" : "LOST"} tone={linkOk ? "green" : "red"} blink={!linkOk} />
-                <Lamp label="OP" value={standby.op === "fresh" ? "ACTIVE" : standby.op.toUpperCase()} tone={standby.op === "fresh" ? "green" : standby.op === "stale" ? "amber" : "muted"} blink={standby.op === "stale"} />
-                <Lamp label="TRIAGE" value={mode} tone={health?.ai?.setup === "ready" ? "green" : health?.ai?.lastOutcome === "unavailable" ? "amber" : "muted"} testId="triage-badge" />
+              <Module label={t("STATUS", words.statusModule)} meta={t("TX-01", words.statusMeta)}><div className="status-led-stack">
+                <Lamp label={t("LINK", words.lampLink)} value={linkOk ? (crew ? "CONNECTED" : "OK") : crew ? "LOST" : "LOST"} tone={linkOk ? "green" : "red"} blink={!linkOk} />
+                {!crew && <Lamp label="OP" value={standby.op === "fresh" ? "ACTIVE" : standby.op.toUpperCase()} tone={standby.op === "fresh" ? "green" : standby.op === "stale" ? "amber" : "muted"} blink={standby.op === "stale"} />}
+                <Lamp label={t("TRIAGE", words.lampFilter)} value={mode} tone={health?.ai?.setup === "ready" || (crew && health?.ai?.setup === "unverified") ? "green" : health?.ai?.lastOutcome === "unavailable" ? "amber" : "muted"} testId="triage-badge" />
               </div></Module>
-              <Module label="KIRO SESSIONS" meta={worker ? "1" : "0"}>
+              {crew ? <Module label={words.sessionsModule} meta={watchSummary?.on ? String(watchSummary.watching) : "OFF"}>
+                <p className="kiro-lamp-hint" data-testid="crew-watch-summary">{watchSummary?.on ? words.watching(watchSummary.watching, watchSummary.binned) : words.watchOff}</p>
+                <p className="kiro-lamp-hint">{watchSummary?.on ? "A chat that waits on you is sent to the filter once." : "Allow session access in Setup & connections."}</p>
+              </Module> : <Module label="KIRO SESSIONS" meta={worker ? "1" : "0"}>
                 <div className="kiro-lamp-bank">{worker && <button className="kiro-lamp-btn" title={worker.agent} onClick={() => open("worker")}><span className="hw-led" data-state={workerLamp} /><span className="kiro-lamp-name">{worker.agent}</span></button>}</div>
                 <p className="kiro-lamp-hint">{worker ? "Latest worker stop" : "Awaiting worker events"}</p>
-              </Module>
-              <Module label={crew ? "INBOUND SHIFT" : "SHIFT"} meta={shiftPosition}>
-                <div className="shift-selector" role="radiogroup" aria-label="Shift preset" aria-describedby="shift-note"
+              </Module>}
+              <Module label={crew ? words.shiftModule : "SHIFT"} meta={shiftPosition}>
+                <div className="shift-selector" role="radiogroup" aria-label={t("Shift preset", words.shiftAria)} aria-describedby="shift-note"
                   aria-disabled={!linkOk || !rules || saving} data-position={selectedPreset}>
                   <div className="shift-groove" aria-hidden="true"><span className="shift-knob" /></div>
                   {detents.map((item, index) => <button key={item.label} className="shift-detent" type="button" role="radio"
@@ -547,30 +586,30 @@ export default function App({ crew = false }: { crew?: boolean } = {}) {
                       selectDetent(next);
                     }}>{item.detent}</button>)}
                 </div>
-                <p id="shift-note" className="shift-detent-note" role="status" title={shiftStatus || shiftNote}>{shiftStatus || shiftNote}</p>
+                <p id="shift-note" className="shift-detent-note" role="status" title={shiftStatus || shiftNote}>{shiftStatus || (crew ? crewShiftNote : shiftNote)}</p>
               </Module>
             </div>
           </section>
-          <div className="rf-corridor" aria-hidden="true">
+          {!crew && <div className="rf-corridor" aria-hidden="true">
             <div key={pulse?.id ?? "idle"} className={`rf-wave-stage${pulse ? " tx-active" : ""}`} data-tone={pulse?.code}>
               {rfArcs.map((path, index) => <div key={path} className={`rf-arc rf-arc-${index + 1}`}><svg viewBox="0 0 36 36"><path d={path} /></svg></div>)}
             </div>
             <div className="rf-carrier-line" /><div className="rf-carrier-label" data-broken={!linkOk}>RF TX<br />1-WAY</div>
-          </div>
-          <aside className="rx-slot" aria-label="Receiver slot">
+          </div>}
+          {!crew && <aside className="rx-slot" aria-label="Receiver slot">
             <div className="rx-slot-head"><span className="rx-slot-title">RECEIVER · /pager</span></div>
             <iframe className="rx-embed" title="SIGNAL-99 receiver" src={receiverSrc} inert={!!overlay} />
-          </aside>
+          </aside>}
         </div>
         <footer className="stats-footer" aria-label="Shift statistics">
           <div className="stats-line tabular">
-            <span>handled <span className="stat-num">{pages.filter((page) => !page.demonstration && page.resolution === "done").length}</span></span><span className="stat-sep">·</span>
-            <span>pending <span className="stat-num">{standby.pending}</span></span><span className="stat-sep">·</span>
-            <span>buried <span className="stat-num">{operationalSignals.length - sentCount}</span></span><span className="stat-sep">·</span>
-            <span>paged <span className="stat-num">{sentCount}</span></span><span className="stat-sep">·</span>
+            <span>{t("handled", words.footerHandled)} <span className="stat-num">{pages.filter((page) => !page.demonstration && page.resolution === "done").length}</span></span><span className="stat-sep">·</span>
+            <span>{t("pending", words.footerPending)} <span className="stat-num">{standby.pending}</span></span><span className="stat-sep">·</span>
+            <span>{t("buried", words.footerBuried)} <span className="stat-num">{operationalSignals.length - sentCount}</span></span><span className="stat-sep">·</span>
+            <span>{t("paged", words.footerPaged)} <span className="stat-num">{sentCount}</span></span><span className="stat-sep">·</span>
             {!crew && <button className="ledger-link-btn" onClick={() => open("ledger")}>{demo ? "Sample evidence" : "Evidence ledger"}</button>}
           </div>
-          <span className="stats-right-tag tabular">{diag ? `1280x720 · ${scale.toFixed(2)}x` : "40-CHAR · ONE-WAY"}</span>
+          <span className="stats-right-tag tabular">{diag ? `1280x720 · ${scale.toFixed(2)}x` : crew ? words.footerRight : "40-CHAR · ONE-WAY"}</span>
         </footer>
       </div>
     </div>

@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { prepareRing, ringOnce } from "../../apps/web/src/lib/audio";
 import { DAN_CREW_CHANNEL } from "../channel.mjs";
+import { startSessionWatch } from "../session-watch.mjs";
 
 const prefix = "/apps/signal99";
 const pages = prefix + "/api/pages/" + DAN_CREW_CHANNEL;
@@ -60,10 +61,17 @@ export default function ReceiverBackground() {
     stream.addEventListener("init", (event) => {
       (JSON.parse(event.data).pages ?? []).filter((page) => Date.now() - Date.parse(page.receivedAt) < 60_000).forEach(ring);
     });
+    // Keep watching Crew sessions while the sidebar is closed. Same loop as the sidebar.
+    const json = async (response) => { if (!response.ok) { const error = new Error("HTTP " + response.status); error.status = response.status; throw error; } return response.json(); };
+    const watcher = startSessionWatch({
+      listSlots: () => fetch("/api/chat/slots", { signal: controller.signal }).then(json),
+      submit: (body) => post(prefix + "/api/setup/watch/round", body).then(json),
+      origin: window.location.origin,
+    });
     bridge.ready();
     void refresh();
     const timer = setInterval(refresh, 2000);
-    return () => { controller.abort(); stream.close(); clearInterval(timer); };
+    return () => { controller.abort(); stream.close(); clearInterval(timer); watcher.stop(); };
   }, []);
   return null;
 }

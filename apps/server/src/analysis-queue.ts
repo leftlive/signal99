@@ -2,10 +2,12 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { aiStatus, effectiveMode, pending, selectedTriageClient, triageInbound, verifyTriageClient, type TriageClient } from "./triage.js";
 import { broadcast, getOrCreateChannel, storeSignal, type SignalRecord } from "./store.js";
 import { createPage } from "./pages.js";
+import { crewSessionVerdict, isCrewSession, restoreCrewSessionSignal, WAIT_ENDED_NOTE } from "./crew-session-signal.js";
+export { WAIT_ENDED_NOTE } from "./crew-session-signal.js";
 
 type Job = {
   signal: SignalRecord; directive: string; active: boolean; attempts: number; next: number;
-  client?: TriageClient; recovered?: true;
+  client?: TriageClient; recovered?: true; privateEvent?: string;
 };
 const jobs = new Map<string, Job>();
 const running = new Set<string>();
@@ -19,6 +21,21 @@ let file: string | undefined;
 let started = false;
 let timer: NodeJS.Timeout | undefined;
 let nextRecoveryProbe = 0;
+let deliveryAllowed = (_signal: SignalRecord) => true;
+
+export function setAnalysisDeliveryGuard(guard: (signal: SignalRecord) => boolean) {
+  deliveryAllowed = guard;
+}
+
+/**
+ * Asked when a PASS verdict arrives, before the page is created. Returns false
+ * when the event it judged is already over (a Crew session that stopped waiting
+ * while triage ran), so the verdict is recorded without paging.
+ */
+type PageGate = (signal: SignalRecord) => boolean;
+let pageGate: PageGate = () => true;
+export function setPageGate(gate: PageGate) { pageGate = gate; }
+const CREW_CONTEXT_TTL_MS = 120_000;
 
 function eligible(job: Job, client: TriageClient) {
   return job.signal.triage.decision !== "PENDING" ||
@@ -33,7 +50,7 @@ function hasActiveCapacity(channelId: string, client: TriageClient) {
 function save() {
   if (!file) return;
   const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify({ jobs: [...jobs.values()], completed }), { mode: 0o600 });
+  writeFileSync(tmp, JSON.stringify({ jobs: [...jobs.values()].map(({ privateEvent, ...job }) => job), completed }), { mode: 0o600 });
   renameSync(tmp, file);
 }
 
@@ -49,25 +66,35 @@ export async function publishSignal(signal: SignalRecord) {
   void announce(signal, page);
 }
 
-export function configureQueue(path?: string) {
+export function configureQueue(path?: string, legacyKey: (channelId: string, signalId: string) => string | undefined = () => undefined) {
   started = true;
   file = path;
   if (file && existsSync(file)) {
     const state = JSON.parse(readFileSync(file, "utf8")) as { jobs: Job[]; completed: SignalRecord[] };
-    for (const record of state.completed) {
+    let migrated = false;
+    for (const saved of state.completed) {
+      const record = restoreCrewSessionSignal(saved, legacyKey(saved.channelId, saved.id));
+      migrated ||= record.crewWatch !== saved.crewWatch || record.content !== saved.content || record.triage.reason !== saved.triage.reason ||
+        record.triage.pager_text !== saved.triage.pager_text;
       completed.push(record);
       storeSignal(getOrCreateChannel(record.channelId), record);
     }
-    for (const job of state.jobs) {
+    for (const { privateEvent, ...job } of state.jobs) {
+      const saved = job.signal;
+      job.signal = restoreCrewSessionSignal(saved, legacyKey(saved.channelId, saved.id));
+      migrated ||= privateEvent !== undefined || job.signal.crewWatch !== saved.crewWatch || job.signal.content !== saved.content ||
+        job.signal.triage.reason !== saved.triage.reason || job.signal.triage.pager_text !== saved.triage.pager_text;
       jobs.set(job.signal.id, job);
       storeSignal(getOrCreateChannel(job.signal.channelId), job.signal);
     }
+    if (migrated) save();
   }
   schedule();
 }
 
-export function findAnalysisReceipt(channelId: string, key: string) {
-  const matches = (signal: SignalRecord) => signal.channelId === channelId && signal.dedupKey === key;
+export function findAnalysisReceipt(channelId: string, key: string, crewWatch = false) {
+  const matches = (signal: SignalRecord) => signal.channelId === channelId && signal.dedupKey === key &&
+    (signal.crewWatch === true) === crewWatch;
   return [...jobs.values()].find(({ signal }) => matches(signal))?.signal ?? completed.find(matches);
 }
 
@@ -95,12 +122,17 @@ export function retryJob(channelId: string, id: string) {
   return true;
 }
 
-export function enqueue(signal: SignalRecord, directive: string, active: boolean) {
+export function enqueue(signal: SignalRecord, directive: string, active: boolean, privateEvent?: string) {
   const client = selectedTriageClient();
   if (!hasActiveCapacity(signal.channelId, client) || jobs.size >= MAX_RETAINED ||
       [...jobs.values()].filter((j) => j.signal.channelId === signal.channelId).length >= MAX_RETAINED_PER_CHANNEL) return false;
-  jobs.set(signal.id, { signal, directive, active, attempts: 0, next: Date.now(), client });
+  const job: Job = { signal, directive, active, attempts: 0, next: Date.now(), client };
+  jobs.set(signal.id, job);
   try { save(); } catch (error) { jobs.delete(signal.id); throw error; }
+  if (privateEvent && isCrewSession(signal)) {
+    job.privateEvent = privateEvent;
+    setTimeout(() => { delete job.privateEvent; }, CREW_CONTEXT_TTL_MS).unref();
+  }
   storeSignal(getOrCreateChannel(signal.channelId), signal);
   void announce(signal, null);
   schedule();
@@ -182,7 +214,9 @@ function drain() {
 async function processJob(job: Job) {
   if (job.signal.triage.decision === "PENDING") {
     job.client ??= selectedTriageClient();
-    const outcome = await triageInbound(job.directive, job.active, job.signal.content);
+    let outcome = await triageInbound(job.directive, job.active, job.privateEvent ?? job.signal.content);
+    if (isCrewSession(job.signal)) outcome = crewSessionVerdict(outcome);
+    if (outcome.decision !== "PENDING") delete job.privateEvent;
     job.attempts++;
     job.next = Date.now() + (job.attempts === 1 ? 5_000 : 30_000);
     if (outcome.decision === "PENDING") {
@@ -196,8 +230,11 @@ async function processJob(job: Job) {
       return;
     }
   }
+  if (job.signal.triage.decision === "PASS" && !job.signal.triage.reason.endsWith(WAIT_ENDED_NOTE) && !pageGate(job.signal)) {
+    job.signal = { ...job.signal, triage: { ...job.signal.triage, reason: job.signal.triage.reason + WAIT_ENDED_NOTE } };
+  }
   save();
-  const page = createPage(job.signal);
+  const page = job.signal.triage.reason.endsWith(WAIT_ENDED_NOTE) || !deliveryAllowed(job.signal) ? null : createPage(job.signal);
   storeSignal(getOrCreateChannel(job.signal.channelId), job.signal);
   jobs.delete(job.signal.id);
   completed.push(job.signal);

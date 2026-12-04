@@ -188,6 +188,15 @@ export function crewReceiptOf(page: PagerPage | undefined, channel: string): str
   return `/crew/receipt/${encodeURIComponent(channel)}/${encodeURIComponent(page.signalId)}`;
 }
 
+/** The Crew chat a session-watch page points at, if any. */
+export function crewSessionKeyOf(page: PagerPage | undefined): string | null {
+  if (page?.source !== "crew-session" || !page.link) return null;
+  try {
+    const key = new URL(page.link).searchParams.get("sid");
+    return key && /^[A-Za-z0-9._:-]{1,193}$/.test(key) ? key : null;
+  } catch { return null; }
+}
+
 /** A page rings once, when first seen as ringing (not on every re-render or reconnect). */
 export function newRings(seen: Set<string>, pages: PagerPage[]): PagerPage[] {
   const out: PagerPage[] = [];

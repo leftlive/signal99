@@ -35,12 +35,11 @@ accepted V4 prototype (`c676b89`, `v4.css:1`). New work should not add more.
 
 - Narrow single column for a 420–480px Crew sidebar, with no horizontal
   overflow (`crew-console.css:1`).
-- The sidebar page is a top bar, the Crew Console in an `<iframe>`
+- The sidebar page is a top bar, the product's control panel (`App.tsx` with `crew`, no embedded receiver; the D1 pager is the Crew desktop window) in an `<iframe>`
   (`exchange.jsx:696-703`), and a settings drawer with three cards
   (triage client, macOS pager and Dan, coding tools and webhooks;
   `exchange.jsx:524-692`).
-- The Crew Console (`CrewConsole.tsx`) shows the D1 pager inside
-  `.crew-pager-wrap`, capped at 288px wide (`crew-console.css:142-144`).
+- `CrewConsole.tsx` and `crew-console.css` were removed in 0.2.2. Crew labels are plain-language (`apps/web/src/lib/crewLabels.ts`).
 
 ## Color tokens
 

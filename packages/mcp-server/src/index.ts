@@ -52,7 +52,7 @@ const crewSetShiftRules = {
     properties: {
       preset: {
         type: "string",
-        description: "Preset shift name: DEEP (专注), RELEASE (发布), ON-CALL (值班), or AFTER HOURS (下班).",
+        description: "Preset shift name: DEEP, RELEASE, ON-CALL, or AFTER HOURS.",
       },
       directive: {
         type: "string",
@@ -129,6 +129,57 @@ const crewHandoff = {
   annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 };
 
+const crewSessionWatch = {
+  name: "session_watch",
+  description: "Control the SIGNAL-99 watch over the user's Crew sessions. The app reads the session list itself and sends only sessions that start waiting on the user (approval, question, error, idle reply, stall) to triage, once per wait, and resolves the page when the session stops waiting. `status` returns watched count, binned count, ignored names and the sessions currently tracked with their verdicts. `ignore` / `unignore` take `session` (a title, a word from titles, or a session key). `off` stops watching, `on` resumes.",
+  inputSchema: {
+    type: "object" as const,
+    properties: {
+      action: { type: "string", enum: ["status", "ignore", "unignore", "on", "off"] },
+      session: { type: "string", description: "Title, a word from titles, or a session key, for ignore and unignore." },
+    },
+    required: ["action"],
+    additionalProperties: false,
+  },
+  annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+};
+
+const crewStartShift = {
+  name: "start_shift",
+  description: "Put SIGNAL-99 on duty and return the facts for the one on-duty message: triage client state, shift, watched session count, sessions already waiting on the user with their verdicts, installed coding tools (Codex CLI, Claude Code), whether this is an upgrade from 0.2.1, and the drill result. It runs a labelled DRILL (one routine event, one blocker) only when triage is ready, no real session is waiting and no drill ran before, waits up to 25 s for both verdicts and returns them in drill.results; the drill page clears itself on ACK.",
+  inputSchema: {
+    type: "object" as const,
+    properties: { project: { type: "string", description: "Optional absolute project root used to check coding tool hooks." } },
+    additionalProperties: false,
+  },
+  annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+};
+
+const crewWebhookInfo = {
+  name: "get_webhook_info",
+  description: "Return this app's webhook address for the channel, a ready curl command and a CI step. Events posted there go through triage like any other. Reads only; changes nothing.",
+  inputSchema: { type: "object" as const, properties: {}, additionalProperties: false },
+  annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+};
+
+const crewCodingToolHooks = {
+  name: "coding_tool_hooks",
+  description: "Inspect, install or remove the SIGNAL-99 approval hook of Codex CLI or Claude Code, so a pending approval in that tool pages as 404. `inspect` reads state and writes nothing. `install` and `revoke` write the client's hook file and require `confirmed: true`, which you may set only when the user asked in this chat to connect or remove that client. Project scope needs `project`, the absolute path of the project root.",
+  inputSchema: {
+    type: "object" as const,
+    properties: {
+      action: { type: "string", enum: ["inspect", "install", "revoke"] },
+      client: { type: "string", enum: ["codex", "claude"], description: "Required for install and revoke." },
+      project: { type: "string", description: "Absolute path of the project root, for project scope." },
+      scope: { type: "string", enum: ["project", "user"], description: "Defaults to project. Use user only when the user asked for a global hook." },
+      confirmed: { type: "boolean", description: "True only after the user confirmed the client, scope and project." },
+    },
+    required: ["action"],
+    additionalProperties: false,
+  },
+  annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+};
+
 const server = new Server(
   { name: "signal99-mcp", version: "0.2.0" },
   { capabilities: { tools: {} } }
@@ -168,7 +219,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
   } : pageUserToolDefinition;
   return {
     tools: crew
-      ? [crewGetShiftRules, crewSetShiftRules, crewListSignals, crewPage, crewSubmitForTriage, crewResolvePage, crewHandoff]
+      ? [crewGetShiftRules, crewSetShiftRules, crewListSignals, crewPage, crewSubmitForTriage, crewResolvePage, crewHandoff, crewStartShift, crewSessionWatch, crewWebhookInfo, crewCodingToolHooks]
       : [pageUser, checkPageToolDefinition],
   };
 });
@@ -231,6 +282,54 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       return { content: [{ type: "text", text: JSON.stringify(await crew.resolvePage(signalId, action)) }], isError: false };
     } catch (error) {
       return { content: [{ type: "text", text: error instanceof Error ? error.message : "Could not resolve page." }], isError: true };
+    }
+  }
+
+  if (crew && name === crewSessionWatch.name) {
+    try {
+      const action = typeof toolArgs.action === "string" ? toolArgs.action : "";
+      if (!["status", "ignore", "unignore", "on", "off"].includes(action)) throw new Error("`action` must be status, ignore, unignore, on or off.");
+      const session = typeof toolArgs.session === "string" ? toolArgs.session : undefined;
+      if ((action === "ignore" || action === "unignore") && !session?.trim()) throw new Error("Name the session to " + action + ".");
+      return { content: [{ type: "text", text: JSON.stringify(await crew.sessionWatch(action, session)) }], isError: false };
+    } catch (error) {
+      return { content: [{ type: "text", text: error instanceof Error ? error.message : "Could not change the session watch." }], isError: true };
+    }
+  }
+
+  if (crew && name === crewStartShift.name) {
+    try {
+      const project = typeof toolArgs.project === "string" && toolArgs.project.startsWith("/") ? toolArgs.project : undefined;
+      return { content: [{ type: "text", text: JSON.stringify(await crew.startShift(project)) }], isError: false };
+    } catch (error) {
+      return { content: [{ type: "text", text: error instanceof Error ? error.message : "Could not start the shift." }], isError: true };
+    }
+  }
+
+  if (crew && name === crewWebhookInfo.name) {
+    try {
+      if (Object.keys(toolArgs).length) throw new Error("This tool takes no arguments.");
+      return { content: [{ type: "text", text: JSON.stringify(await crew.webhookInfo()) }], isError: false };
+    } catch (error) {
+      return { content: [{ type: "text", text: error instanceof Error ? error.message : "Could not read the webhook address." }], isError: true };
+    }
+  }
+
+  if (crew && name === crewCodingToolHooks.name) {
+    try {
+      const action = toolArgs.action;
+      if (action !== "inspect" && action !== "install" && action !== "revoke") throw new Error("`action` must be inspect, install or revoke.");
+      const client = toolArgs.client === "codex" || toolArgs.client === "claude" ? toolArgs.client : undefined;
+      const scope = toolArgs.scope === "user" ? "user" : "project";
+      const project = typeof toolArgs.project === "string" ? toolArgs.project : undefined;
+      if (action !== "inspect" && !client) throw new Error("`client` (codex or claude) is required.");
+      if (action !== "inspect" && toolArgs.confirmed !== true) {
+        throw new Error("Ask the user to confirm the client, scope and project first, then call again with confirmed: true.");
+      }
+      if (scope === "project" && (!project || !project.startsWith("/"))) throw new Error("`project` must be the absolute path of the project root.");
+      return { content: [{ type: "text", text: JSON.stringify(await crew.codingToolHooks({ action, client, scope, project, confirmed: toolArgs.confirmed === true })) }], isError: false };
+    } catch (error) {
+      return { content: [{ type: "text", text: error instanceof Error ? error.message : "Could not update the coding tool hook." }], isError: true };
     }
   }
 

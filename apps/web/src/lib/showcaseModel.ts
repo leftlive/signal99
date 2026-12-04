@@ -629,7 +629,7 @@ export const CLIENT_SUPPORT_MATRIX = [
   },
 ] as const;
 
-/** Kiro Crew install: steps 1-3 from crew-app/README.md and the root README, step 4 from the 0.2.1 Crew sidebar first-run flow. */
+/** Kiro Crew install and the first shift in the SIGNAL-99 sidebar. */
 export const INSTALL_STEPS_CREW: readonly { num: string; title: string; command?: string; download?: string; note: string }[] = [
   {
     num: "01",
@@ -651,7 +651,7 @@ export const INSTALL_STEPS_CREW: readonly { num: string; title: string; command?
   },
   {
     num: "04",
-    title: "Run the first-run check",
-    note: "In the 0.2.1 SIGNAL-99 sidebar, run the first-run check to see a routine update binned and a 404 blocker page. Press ACK, then open Dead-Line Dan from the sidebar.",
+    title: "Start your shift",
+    note: "Open the SIGNAL-99 page in Crew. Use Sign in to Kiro if prompted, then press Chat with Dan, the on-call assistant. If Dan runs a first-shift drill, press ACK on the drill page. A page resolves when Crew confirms the wait ended. If the session disappears from the list, resolve its page manually when finished.",
   },
 ] as const;

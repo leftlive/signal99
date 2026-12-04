@@ -224,7 +224,7 @@ describe("install copy comes from the repo docs", () => {
     expect(scripts["build:crew"]).toBeTruthy();
     expect(INSTALL_STEPS_CREW[0].note).toContain("Kiro Crew 0.14.1");
     expect(INSTALL_STEPS_CREW[0].download).toContain("from Releases");
-    expect(INSTALL_STEPS_CREW[3].note).toMatch(/0\.2\.1.*sidebar.*Dead-Line Dan/);
+    expect(INSTALL_STEPS_CREW[3].note).toMatch(/SIGNAL-99 page in Crew.*Sign in to Kiro if prompted.*Chat with Dan, the on-call assistant.*drill.*ACK/);
     expect(INSTALL_STEPS_CREW.map((step) => step.num)).toEqual(["01", "02", "03", "04"]);
   });
 });

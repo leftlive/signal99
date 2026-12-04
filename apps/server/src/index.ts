@@ -29,15 +29,20 @@ import { mountPagerRoute } from "./pager-route.js";
 import { mountShowcaseRoute } from "./showcase-route.js";
 import { checkOperatorAuth, loadOperatorToken } from "./operator-auth.js";
 import { mountApprovalHooks } from "./approval-hooks.js";
+import { mountSessionWatch } from "./session-watch.js";
 
 import { configureQueue, readQueuedSignal, recoverAnalysis, retryJob } from "./analysis-queue.js";
+import { mountCrewDan } from "./crew-dan.js";
 import { mountCrewDelivery } from "./crew-delivery.js";
 import { mountCrewSetup, publishCrewApprovalConnection } from "./crew-setup.js";
 import { crewDataDirectory, publishCrewConnection } from "../../../crew-app/runtime.mjs";
 import { CHANNEL_ID_RE } from "./evidence-route.js";
 import { DAN_CREW_CHANNEL } from "../../../crew-app/channel.mjs";
+import { SIGNAL99_VERSION } from "../../../crew-app/version.mjs";
+import { mountCrewUpdate, mountCrewUpdateSetup } from "./crew-update.js";
+import { legacyWatchKeys } from "./crew-session-signal.js";
 
-const VERSION = "0.2.1";
+const VERSION = SIGNAL99_VERSION;
 const PORT = Number(process.env.PORT ?? 8787);
 let boundPort = PORT;
 const crew = process.env.SIGNAL99_CREW_APP === "1"
@@ -67,8 +72,12 @@ function checkRateLimit(ip: string): { allowed: boolean; retryAfterSec: number }
 
 const app = new Hono();
 const { SIGNAL99_APPROVAL_ROOT, SIGNAL99_APPROVAL_NONCE, SIGNAL99_CHANNEL } = process.env;
+let sessionWatch: ReturnType<typeof mountSessionWatch> | undefined;
 if (!crew && HOST === "127.0.0.1" && SIGNAL99_APPROVAL_ROOT && SIGNAL99_APPROVAL_NONCE && SIGNAL99_CHANNEL) {
-  mountApprovalHooks(app, SIGNAL99_APPROVAL_ROOT, SIGNAL99_CHANNEL, SIGNAL99_APPROVAL_NONCE, PORT);
+  mountApprovalHooks(app, SIGNAL99_APPROVAL_ROOT, SIGNAL99_CHANNEL, SIGNAL99_APPROVAL_NONCE, PORT, {
+    paused: () => sessionWatch?.paused() ?? false,
+    approval: () => sessionWatch?.clearDrill(),
+  });
 }
 if (crew) {
   app.use("*", async (c, next) => {
@@ -77,15 +86,23 @@ if (crew) {
     }
     await next();
   });
+  // Before the delivery routes: after an in-place update, an agent still running the old tools is told to restart.
+  const crewUpdate = mountCrewUpdate(app, crew.data, SIGNAL99_VERSION, crew.token);
   mountCrewDelivery(app, crew.token, PORT);
-  mountApprovalHooks(app, crew.data, DAN_CREW_CHANNEL, crew.approvalNonce, () => boundPort);
+  mountCrewDan(app, () => boundPort);
+  mountApprovalHooks(app, crew.data, DAN_CREW_CHANNEL, crew.approvalNonce, () => boundPort, {
+    paused: () => sessionWatch?.paused() ?? false,
+    approval: () => sessionWatch?.clearDrill(),
+  });
   mountCrewSetup(app, {
     dataDir: crew.data,
     token: crew.token,
     approvalNonce: crew.approvalNonce,
+    upgradedFrom021: crewUpdate.status().previous === "0.2.1",
     getPort: () => boundPort,
     healthBrief: () => healthBrief(),
   });
+  mountCrewUpdateSetup(app, crewUpdate);
 } else {
   app.use("/api/*", cors());
 }
@@ -193,10 +210,15 @@ async function acceptSignal(c: Context, operatorPage: boolean) {
 const stateFile = crew ? join(crew.data, "pages.json")
   : resolve(process.env.SIGNAL99_STATE_FILE ?? ".signal99/pages.json");
 mkdirSync(dirname(stateFile), { recursive: true, mode: 0o700 });
-configurePersistence(stateFile);
 configureRules(stateFile + ".rules");
 loadTriageBinding(stateFile + ".triage");
-configureQueue(stateFile + ".analysis");
+const legacyKeys = crew ? legacyWatchKeys(crew.data) : new Map<string, string>();
+const legacyKey = (channelId: string, signalId: string) =>
+  channelId === DAN_CREW_CHANNEL ? legacyKeys.get(signalId) : undefined;
+configureQueue(stateFile + ".analysis", legacyKey);
+// Old watch rounds journaled duplicate IDs too. Only a confirmed analysis
+// record can supply provenance that was missing from the saved page.
+configurePersistence(stateFile, (page) => readQueuedSignal(page.channelId, page.signalId)?.crewWatch === true);
 observeTriageClient();
 setInterval(() => {
   observeTriageClient();
@@ -216,6 +238,13 @@ app.post("/api/analysis/:channelId/:id/retry", (c) => {
 // REQ-98a: operator-only writes (presence, worker events) need this token; readers do not.
 const opTok = crew ? { token: null, reason: "Crew duty integration is disabled" } : loadOperatorToken();
 const operatorToken = opTok.token;
+if (!crew && HOST === "127.0.0.1" && SIGNAL99_APPROVAL_ROOT && SIGNAL99_APPROVAL_NONCE && SIGNAL99_CHANNEL) {
+  sessionWatch = mountSessionWatch(app, SIGNAL99_APPROVAL_ROOT, SIGNAL99_CHANNEL, SIGNAL99_APPROVAL_NONCE, PORT, operatorToken);
+} else if (crew) {
+  // CLI hosts on this machine can join the Crew server (start.mjs --crew <data> watch install <host>).
+  // The connection token guards the watch controls; the journal sits next to the Crew watch's file.
+  sessionWatch = mountSessionWatch(app, crew.data, DAN_CREW_CHANNEL, crew.approvalNonce, () => boundPort, crew.token, "cli-session-watch.json");
+}
 if (!operatorToken) console.log(`[pages] operator writes disabled: ${opTok.reason}`);
 mountPageRoutes(app, operatorToken);
 if (HOST === "127.0.0.1") {

@@ -1,7 +1,6 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
-import CrewConsole from "./components/CrewConsole";
 import PagerApp from "./PagerApp";
 import ShowcaseApp from "./ShowcaseApp";
 import { isShowcaseRoute } from "./lib/showcaseChannel";
@@ -19,5 +18,5 @@ if (isPager) {
 else if (isShowcase) document.title = "SIGNAL-99 — Hand off the shift";
 
 createRoot(document.getElementById("root")!).render(
-  <StrictMode>{isPager ? <PagerApp /> : crew ? <CrewConsole /> : isShowcase ? <ShowcaseApp /> : <App />}</StrictMode>,
+  <StrictMode>{isPager ? <PagerApp /> : crew ? <App crew /> : isShowcase ? <ShowcaseApp /> : <App />}</StrictMode>,
 );

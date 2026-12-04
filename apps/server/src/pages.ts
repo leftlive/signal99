@@ -6,6 +6,7 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import type { SignalRecord } from "./store.js";
+import { CREW_SESSION_TELEGRAM, crewSessionVerdict } from "./crew-session-signal.js";
 
 export type PageState = "ringing" | "acked" | "resolved";
 export type Resolution = "done" | "logged";
@@ -17,6 +18,7 @@ export type PageRecord = {
   text: string;
   link?: string;
   source: string;
+  crewWatch?: true;
   demonstration?: true;
   receivedAt: string;
   state: PageState;
@@ -38,7 +40,7 @@ type ChannelPages = {
   lastWorker?: WorkerEvent;
 };
 
-type PendingDedup = { key: string; signalId: string; triage?: SignalRecord["triage"]; delivery?: SignalRecord["delivery"] };
+type PendingDedup = { key: string; signalId: string; triage?: SignalRecord["triage"]; delivery?: SignalRecord["delivery"]; crewWatch?: true };
 
 export const MAX_RESOLVED = 50;
 export const MAX_PENDING = 500;
@@ -73,11 +75,11 @@ export function isPending(p: PageRecord): boolean {
   return p.state !== "resolved";
 }
 
-export function findPageReceiptByDedupKey(channelId: string, key: string, explicit: boolean) {
+export function findPageReceiptByDedupKey(channelId: string, key: string, explicit: boolean, crewWatch = false) {
   const channel = store.get(channelId);
   if (!channel) return undefined;
   for (const entry of channel.pendingDedup.values()) {
-    if (entry.key !== key) continue;
+    if (entry.key !== key || (entry.crewWatch === true) !== crewWatch) continue;
     // Unmarked NAS v1 pages have no analysis metadata and retain operator retry behavior.
     const delivery = entry.delivery ?? (!entry.triage || entry.triage.mode === "explicit" ? "explicit" : "ordinary");
     if ((delivery === "explicit") !== explicit) continue;
@@ -118,10 +120,14 @@ export function createPage(sig: SignalRecord): PageRecord | null {
   };
   if (sig.demonstration) p.demonstration = true;
   if (sig.link) p.link = sig.link;
+  if (sig.crewWatch) p.crewWatch = true;
   const previousPages = new Map(c.pages);
   const previousDedup = new Map(c.pendingDedup);
   c.pages.set(sig.id, p);
-  if (sig.dedupKey) c.pendingDedup.set(sig.id, { key: sig.dedupKey, signalId: sig.id, triage: sig.triage, delivery: sig.delivery });
+  if (sig.dedupKey) c.pendingDedup.set(sig.id, {
+    key: sig.dedupKey, signalId: sig.id, triage: sig.triage, delivery: sig.delivery,
+    ...(sig.crewWatch ? { crewWatch: true } : {}),
+  });
   evict(c);
   try { persist(); } catch (error) {
     c.pages = previousPages;
@@ -180,6 +186,7 @@ export function ackPage(channelId: string, signalId: string): Transition {
   const p = store.get(channelId)?.pages.get(signalId);
   if (!p) return { ok: false, status: 404, message: "no such page in this channel" };
   if (p.state !== "ringing") return { ok: true, page: p, changed: false };
+  if (p.demonstration && p.source === "signal99-drill") return resolvePage(channelId, signalId, "logged");
   p.state = "acked";
   p.ackedAt = now().toISOString();
   try { persist(); } catch (error) { p.state = "ringing"; delete p.ackedAt; throw error; }
@@ -310,32 +317,53 @@ type FileShape = { version: 1; channels: Record<string, {
   lastWorker?: WorkerEvent;
 }> };
 
-export function configurePersistence(file: string | undefined): void {
+export function configurePersistence(file: string | undefined, isConfirmedWatch: (page: PageRecord) => boolean = () => false): void {
   stateFile = file ?? null;
   if (!stateFile || !existsSync(stateFile)) return;
   const data = JSON.parse(readFileSync(stateFile, "utf8")) as FileShape;
   if (data.version !== 1) throw new Error(`unsupported state file version in ${stateFile}`);
+  let migrated = false;
   for (const [id, v] of Object.entries(data.channels)) {
     const c = ch(id);
+    const receipts = new Map((v.pendingDedup ?? []).map((receipt) => [receipt.signalId, receipt]));
     for (const { dedupKey, ...page } of v.pages) {
+      const receipt = receipts.get(page.signalId);
+      const explicit = receipt?.delivery === "explicit" || receipt?.triage?.mode === "explicit";
+      if (!explicit && (page.crewWatch || isConfirmedWatch(page))) {
+        migrated ||= page.crewWatch !== true || page.text !== CREW_SESSION_TELEGRAM;
+        page.text = CREW_SESSION_TELEGRAM;
+        page.crewWatch = true;
+      }
       c.pages.set(page.signalId, page);
       // The NAS implementation stored the key on the page without triage metadata.
       if (dedupKey && isPending(page)) {
-        c.pendingDedup.set(page.signalId, { key: dedupKey, signalId: page.signalId });
+        c.pendingDedup.set(page.signalId, {
+          key: dedupKey, signalId: page.signalId,
+          ...(page.crewWatch ? { crewWatch: true, delivery: "ordinary" } : {}),
+        });
       }
     }
     for (const entry of v.pendingDedup ?? []) {
       const page = c.pages.get(entry.signalId);
       if (entry.delivery !== "explicit" && (!page || !isPending(page))) continue;
-      const triage = entry.triage;
+      let triage = entry.triage;
+      if (triage && page?.crewWatch) {
+        const safe = crewSessionVerdict(triage);
+        migrated ||= safe.reason !== triage.reason || safe.pager_text !== triage.pager_text;
+        triage = safe;
+      }
       const restored = triage?.decision === "PASS" && !["kiro", "claude", "codex", "explicit"].includes(triage.mode)
         ? { ...triage, mode: "recorded" as const } : triage;
-      c.pendingDedup.set(entry.signalId, { ...entry, triage: restored });
+      migrated ||= page?.crewWatch === true && (entry.crewWatch !== true || entry.delivery !== "ordinary");
+      c.pendingDedup.set(entry.signalId, {
+        ...entry, triage: restored, ...(page?.crewWatch ? { crewWatch: true, delivery: "ordinary" } : {}),
+      });
     }
     if (typeof v.muted === "boolean") c.muted = v.muted;
     if (v.operator) c.operator = v.operator;
     if (v.lastWorker) c.lastWorker = v.lastWorker;
   }
+  if (migrated) persist();
 }
 
 function persist(): void {

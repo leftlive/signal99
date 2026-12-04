@@ -2,7 +2,7 @@
 
 > Source: `SIGNAL-99-系统体验与验收基线规范.md` (Chinese), version v1.0,
 > file dated 2026-12-03. This file is an English condensation, updated to
-> the integrated 0.2.1 product baseline. Where it conflicts with `pager-protocol.md`,
+> the integrated 0.2.2 product baseline. Where it conflicts with `pager-protocol.md`,
 > `pager-protocol.md` wins. Where the source conflicts with a later
 > decision by the project owner or with the code, this file follows the decision or the
 > code and says so under "Differences from the source".
@@ -69,8 +69,8 @@ pager with the fewest steps.
 - One instance binds one client. Default is Kiro CLI. The user may choose
   Claude Code or Codex CLI. **Never switch silently**: when the bound client
   is offline, signed out or timed out, the event waits in the queue.
-- The triage run is tool-free: an empty temp directory, an isolated profile,
-  no shell, no file access, no MCP, no Hooks, no plugins. Output is strict
+- The triage run is tool-free: an empty temp directory, an agent with no tools (Kiro runs with the
+  user's own login; no second sign-in), no shell, no file access, no MCP, no Hooks, no plugins. Output is strict
   JSON.
 - Authorization buttons must open a visible sign-in (terminal, browser, or a
   clickable link with a device code) and refresh the state. They must not do

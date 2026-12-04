@@ -1704,3 +1704,31 @@
   .v4 .hw-led.blink { animation: none; }
   .shift-knob, .stage-progress-fill { transition: none; }
 }
+
+/* Crew panel: the same control panel without the embedded receiver. The desktop pager is the receiver. */
+.v4.crew-panel .tx-chassis { width: 1232px; }
+.v4.crew-panel .bench-row { justify-content: center; }
+.crew-first-run {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 8px 18px;
+  background: #14161a;
+  border-bottom: 1px solid #2d3340;
+  color: var(--ink, #e6e8ec);
+  font: 13px/1.4 var(--font-sans, system-ui);
+}
+.crew-first-run p, .crew-first-run strong { margin: 0; }
+.crew-first-run button {
+  border: 1px solid #3a4150;
+  border-radius: 2px;
+  background: #1d222b;
+  color: inherit;
+  font: inherit;
+  padding: 5px 12px;
+  cursor: pointer;
+}
+.crew-first-run button:disabled { opacity: 0.55; cursor: default; }
+.v4.crew-panel .tx-antenna-assembly { display: none; }

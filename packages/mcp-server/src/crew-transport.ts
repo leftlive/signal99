@@ -1,5 +1,6 @@
 import type { PostToWebhookFn, WebhookResponse } from "./page-user.js";
 import { readCrewConnection } from "../../../crew-app/runtime.mjs";
+import { AGENT_VERSION_HEADER, SIGNAL99_VERSION } from "../../../crew-app/version.mjs";
 import { ConfigError, WebhookError } from "./errors.js";
 
 export function crewTransport(data: string, channel: string) {
@@ -10,10 +11,12 @@ export function crewTransport(data: string, channel: string) {
       headers: {
         ...(init.body ? { "Content-Type": "application/json" } : {}),
         Authorization: `Bearer ${token}`,
+        // Lets the backend tell an agent that still runs tools from before an in-place update.
+        [AGENT_VERSION_HEADER]: SIGNAL99_VERSION,
         ...init.headers,
       },
       redirect: "error",
-      signal: AbortSignal.timeout(5000),
+      signal: init.signal ?? AbortSignal.timeout(5000),
     });
     const text = await response.text();
     let parsed: Record<string, unknown> | null = null;
@@ -67,6 +70,43 @@ export function crewTransport(data: string, channel: string) {
     });
   }
 
+  async function sessionWatch(action: string, value?: string) {
+    return authedJson(`/api/crew/watch-control/${channel}`, {
+      method: "POST",
+      body: JSON.stringify({ action, ...(value ? { value } : {}) }),
+    });
+  }
+
+  async function startShift(project?: string) {
+    return authedJson(`/api/crew/shift/start/${channel}`, {
+      method: "POST",
+      body: JSON.stringify(project ? { project } : {}),
+      signal: AbortSignal.timeout(45_000),
+    });
+  }
+
+  async function webhookInfo() {
+    return authedJson(`/api/crew/webhook/${channel}`);
+  }
+
+  async function codingToolHooks(input: {
+    action: "inspect" | "install" | "revoke";
+    client?: "codex" | "claude";
+    project?: string;
+    scope?: "project" | "user";
+    confirmed?: boolean;
+  }) {
+    return authedJson(`/api/setup/approvals/${input.action}`, {
+      method: "POST",
+      body: JSON.stringify({
+        client: input.client,
+        scope: input.scope ?? "project",
+        project: input.project,
+        confirmed: input.confirmed === true,
+      }),
+    });
+  }
+
   const resolveUrl = () => {
     try {
       return `${readCrewConnection(data).base}/api/crew/page/${channel}`;
@@ -82,7 +122,7 @@ export function crewTransport(data: string, channel: string) {
       }
       const response = await fetch(url, {
         method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}`, [AGENT_VERSION_HEADER]: SIGNAL99_VERSION },
         redirect: "error",
         signal: AbortSignal.timeout(5000),
         body: JSON.stringify({
@@ -117,5 +157,9 @@ export function crewTransport(data: string, channel: string) {
     listSignals,
     submitForTriage,
     resolvePage,
+    sessionWatch,
+    startShift,
+    webhookInfo,
+    codingToolHooks,
   };
 }

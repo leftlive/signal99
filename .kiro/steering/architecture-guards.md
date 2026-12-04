@@ -107,7 +107,7 @@
   prompt or inbound sources. The Gemini path and the keyword fallback were
   removed in `4bd3abc`.
 - **Kiro triage** runs the zero-tool Agent `signal99-triage`
-  (`kiro-acp.ts:8-24`) in a dedicated service profile. Each event gets a new
+  (`kiro-acp.ts:8-24`) with the user's own Kiro login (an isolated profile only when `SIGNAL99_KIRO_HOME` is set). Each event gets a new
   empty temp directory and a new ACP session (`kiro-acp.ts:44-52`). The
   timeout is 15 s (`kiro-acp.ts:79`).
 - **Claude Code and Codex CLI triage** run as one single-turn request per
@@ -196,6 +196,25 @@
 - Requests from the Crew UI carry a signed principal. The backend checks
   host, HMAC, a 60 s time window and a one-time request id
   (`crew-setup.ts:42-76`).
+
+## Session watch (0.2.2)
+
+- **Crew watch** (`apps/server/src/crew-watch.ts`): the backend reads the Crew session list every 2 minutes and on
+  each push, and sends a session that starts waiting on the user to triage
+  once per wait (source `crew-session`). It skips Dan's own chat, scheduled
+  and app sessions, and ignored names. A page whose session leaves the list
+  is kept. A PASS that arrives after the session stopped waiting is recorded
+  with the note `WAIT_ENDED_NOTE` and creates no page (`setPageGate` in
+  `analysis-queue.ts`).
+- **CLI watch** (`apps/server/src/session-watch.ts`): hook
+  events from Kiro, Claude Code and Codex sessions are deduplicated per wait.
+  A wait the session itself resolves (a later prompt or turn) resolves its
+  page as `logged`, and `setAnalysisDeliveryGuard` blocks a page for such a
+  wait. Both gates apply in `processJob`; either one suppresses the page.
+- **Dan's tools**: `start_shift`,
+  `session_watch`, `coding_tool_hooks`, `get_webhook_info` and the existing
+  rule, triage and page tools. Crew session tools only read. Dan does not
+  decide PASS or DROP.
 
 ## Release, upgrade and public site
 

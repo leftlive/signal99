@@ -696,7 +696,7 @@ try {
   assert.deepEqual(installOrder.map((row) => row.buttons), [0, 1, 1]);
   assert.deepEqual(installOrder.map((row) => row.prompts), [0, 1, 0]);
   const crewText = await page.getByTestId("install-crew").innerText();
-  for (const expected of ["Kiro Crew 0.14.1", "tar -xzf signal99-crew.tar.gz", 'kirocrew app install "$PWD/signal99"', "0.2.1 SIGNAL-99 sidebar", "first-run check", "binned", "404 blocker", "ACK", "Dead-Line Dan"]) {
+  for (const expected of ["Kiro Crew 0.14.1", "tar -xzf signal99-crew.tar.gz", 'kirocrew app install "$PWD/signal99"', "SIGNAL-99 page in Crew", "Sign in to Kiro if prompted", "first-shift drill", "ACK", "Chat with Dan, the on-call assistant"]) {
     assert.ok(crewText.includes(expected), `Crew steps missing: ${expected}`);
   }
   for (const stale of ["Open Receiver", "Open Pager Chat", "Allow once", "SIGNAL-99 READY"]) {

@@ -126,6 +126,14 @@ export function mountPageRoutes(app: Hono, operatorToken: string | null = null):
     const r = ackPage(channelId, signalId);
     if (!r.ok) return c.json({ error: r.status === 404 ? "not_found" : "bad_request", message: r.message }, r.status);
     if (r.changed) await broadcastPage(r.page);
+    // A Crew drill page clears itself on ACK, so a drill never leaves a pending item.
+    if (r.changed && r.page.demonstration && r.page.source.startsWith("drill/")) {
+      const cleared = resolvePage(channelId, signalId, "logged");
+      if (cleared.ok && cleared.changed) {
+        await broadcastPage(cleared.page);
+        return c.json({ channelId, page: cleared.page, changed: true });
+      }
+    }
     return c.json({ channelId, page: r.page, changed: r.changed });
   });
 

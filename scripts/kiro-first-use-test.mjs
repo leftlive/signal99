@@ -15,7 +15,8 @@ const home = join(root, "home");
 const managed = join(root, "managed");
 const binDir = join(home, ".local", "bin");
 const cli = join(binDir, "kiro-cli");
-const dedicated = join(home, ".local", "share", "signal99-kiro");
+// The default runs with the user's own Kiro login, so the fixture state lives in HOME itself.
+const dedicated = home;
 const launcher = resolve(".kiro/skills/signal99-start/scripts/start.mjs");
 const realBin = process.argv[2] === "--real-bin" ? process.argv[3] : undefined;
 const env = {
@@ -49,14 +50,14 @@ try {
     await writeFile(cli, `#!/bin/sh\nexec "${process.execPath}" "${join(repo, "scripts/fixtures/kiro-acp.mjs")}" "$@"\n`, { mode: 0o700 });
   }
   await waitForState(base, "login");
-  assert.equal((await stat(join(dedicated, ".kiro"))).mode & 0o777, 0o700);
+  await assert.rejects(stat(join(home, ".local", "share", "signal99-kiro")), { code: "ENOENT" });
   assert.equal(info("status").kiroConnect.command, "kiro-login");
   assert.equal((await fetch(base + "/api/signal/" + initial.channel, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source: "test", content: "Synthetic pending event" }),
   }).then((response) => response.json())).triage.decision, "PENDING");
 
   if (realBin) {
-    console.log("Real CLI discovered with zero Kiro overrides. Dedicated profile requires native authorization.");
+    console.log("Real CLI discovered with zero Kiro overrides. The user's own Kiro login is used; a signed-out user gets the native sign-in.");
   } else {
     const terminal = [
       "import errno, os, pty, sys",
@@ -84,8 +85,7 @@ try {
     assert.equal(info("settings").directive, "Only page a checked release.");
     assert.equal(JSON.parse(run("kiro-login").trim()).kiro.setup, "ready");
 
-    // The installed Crew entry is a bundle. It independently discovers the
-    // same application-owned profile from the same host HOME.
+    // The installed Crew entry is a bundle. It independently finds the same Kiro login from the same host HOME.
     const crewRoot = join(root, "crew");
     crew = spawn(process.execPath, [resolve("crew-app/dist/dan-prototype/signal99/backend.mjs")], {
       env: { HOME: home, PATH: env.PATH, PORT: "0", KIROCREW_HOME: crewRoot, KIROCREW_APP_NAME: "signal99" },
@@ -99,11 +99,7 @@ try {
       });
     });
     await waitForState(crewBase, "unverified");
-    const hooks = join(dedicated, ".kiro", "hooks");
-    await mkdir(hooks, { mode: 0o700 });
-    await writeFile(join(hooks, "fixture.json"), '{"hooks":[]}', { mode: 0o600 });
-    await Promise.all([waitForState(crewBase, "failed"), waitForState(new URL(restarted.console).origin, "failed")]);
-    console.log("ACP test substitute verified no overrides, missing CLI, sign-in, native terminal command handoff, ready, restart, durable rules, Crew profile sharing and rejection of global hooks.");
+    console.log("ACP test substitute verified no overrides, missing CLI, sign-in, native terminal command handoff, ready, restart, durable rules, and Crew using the same Kiro login. No second profile was created.");
   }
 } finally {
   if (crew?.exitCode === null && crew.signalCode === null) {

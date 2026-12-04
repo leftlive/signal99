@@ -35,8 +35,9 @@ export class KiroError extends Error {
   constructor(readonly kind: "offline" | "timeout" | "invalid" | "model_unavailable") { super(kind); }
 }
 
-/** New, tool-free workspace and ACP session for every request. The dedicated
- * login HOME is an operator-provisioned service profile with no global tools. */
+/** New, tool-free workspace and ACP session for every request. It runs with the user's own
+ * Kiro login. The triage agent allows no tools, hooks, MCP servers or resources, and the
+ * session is rejected unless Kiro reports an empty tool list. */
 export async function promptKiro(prompt: string): Promise<string> {
   const state = await refreshKiroProfile();
   const config = currentProfile();
@@ -54,7 +55,7 @@ export async function promptKiro(prompt: string): Promise<string> {
   }
 }
 
-function exchange(config: { bin: string; home: string }, cwd: string, prompt: string): Promise<string> {
+function exchange(config: { bin: string; home: string | undefined }, cwd: string, prompt: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = spawn(config.bin, ["acp", "--agent-engine=v3", "--auth-method=cli"], {
       cwd,

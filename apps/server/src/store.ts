@@ -24,6 +24,8 @@ export type SignalRecord = {
   dedupKey?: string;
   demonstration?: true;
   delivery?: "ordinary" | "explicit";
+  /** Server-assigned provenance for the authorized Crew session watcher. */
+  crewWatch?: true;
 };
 
 export type ChannelState = {
@@ -99,8 +101,9 @@ export function storeSignal(ch: ChannelState, signal: SignalRecord): void {
 }
 
 /** Find a signal in the channel window by dedup key (spec 04, REQ-77). */
-export function findByDedupKey(ch: ChannelState, key: string, explicit: boolean): SignalRecord | undefined {
-  return ch.signals.find((s) => s.dedupKey === key && (s.delivery ?? (s.triage.mode === "explicit" ? "explicit" : "ordinary")) === (explicit ? "explicit" : "ordinary"));
+export function findByDedupKey(ch: ChannelState, key: string, explicit: boolean, crewWatch = false): SignalRecord | undefined {
+  return ch.signals.find((s) => s.dedupKey === key && (s.crewWatch === true) === crewWatch &&
+    (s.delivery ?? (s.triage.mode === "explicit" ? "explicit" : "ordinary")) === (explicit ? "explicit" : "ordinary"));
 }
 
 export async function broadcast(ch: ChannelState, event: Record<string, unknown>): Promise<void> {

@@ -65,10 +65,11 @@ function duplicateOf(channelId: string, sig: Pick<SignalRecord, "id" | "triage">
   };
 }
 
-export type Intake = "ordinary" | "operator" | "approval" | "crew";
+export type Intake = "ordinary" | "operator" | "approval" | "crew" | "session" | "ci" | "crew-watch";
 
-export async function ingestSignal(channelId: string, body: unknown, intake: Intake = "ordinary", demonstration = false): Promise<IngestResult> {
-  const operatorPage = intake !== "ordinary";
+export async function ingestSignal(channelId: string, body: unknown, intake: Intake = "ordinary", demonstration = false, privateEvent?: string): Promise<IngestResult> {
+  const operatorPage = intake === "operator" || intake === "approval" || intake === "crew";
+  const crewWatch = intake === "crew-watch";
   const b = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
   const bad = (message: string): IngestResult => ({ status: 400, body: { error: "bad_request", message } });
 
@@ -87,6 +88,8 @@ export async function ingestSignal(channelId: string, body: unknown, intake: Int
   if (!dedup.ok) return bad(dedup.message);
   if (!demonstration && dedup.key?.startsWith("demo:")) return bad("Reserved demonstration key prefix.");
   if (intake !== "approval" && /^ext:(codex|claude):/.test(dedup.key ?? "")) return bad("Reserved deduplication key prefix.");
+  if (intake !== "session" && intake !== "approval" && dedup.key?.startsWith("watch:")) return bad("Reserved session key prefix.");
+  if (intake !== "ci" && dedup.key?.startsWith("ci:")) return bad("Reserved CI key prefix.");
 
   const key = dedup.key && (intake === "crew" ? `crew/${dedup.key}` : dedup.key);
 
@@ -108,7 +111,7 @@ export async function ingestSignal(channelId: string, body: unknown, intake: Int
   // Pending pages outlive the signal window (REQ-141). Keep REQ-77's
   // window and in-flight checks for signals without a pending page.
   if (key) {
-    const receipt = findPageReceiptByDedupKey(channelId, key, operatorPage);
+    const receipt = findPageReceiptByDedupKey(channelId, key, operatorPage, crewWatch);
     if (receipt) {
       const { page, signalId } = receipt;
       const triage = receipt.triage ?? {
@@ -121,9 +124,9 @@ export async function ingestSignal(channelId: string, body: unknown, intake: Int
       console.log(`[dedup] ${signalId} duplicate page key, not re-broadcast`);
       return duplicateOf(channelId, { id: signalId, triage });
     }
-    const analysis = !operatorPage && findAnalysisReceipt(channelId, key);
+    const analysis = !operatorPage && findAnalysisReceipt(channelId, key, crewWatch);
     if (analysis) return duplicateOf(channelId, analysis);
-    const stored = findByDedupKey(ch, key, operatorPage);
+    const stored = findByDedupKey(ch, key, operatorPage, crewWatch);
     if (stored) return duplicateOf(channelId, stored);
   }
   const signal: SignalRecord = {
@@ -138,10 +141,11 @@ export async function ingestSignal(channelId: string, body: unknown, intake: Int
     delivery: operatorPage ? "explicit" : "ordinary",
   };
   if (demonstration) signal.demonstration = true;
+  if (crewWatch) signal.crewWatch = true;
   if (link.link) signal.link = link.link;
   if (key) signal.dedupKey = key;
   if (addressed) await publishSignal(signal);
-  else if (!enqueue(signal, ch.directive, ch.active)) {
+  else if (!enqueue(signal, ch.directive, ch.active, privateEvent)) {
     return { status: 429, body: { error: "analysis_queue_full", message: "Kiro queue is full. Retry this request later." } };
   }
   return { status: 202, body: { id: signal.id, channelId, queued: true, triage: signal.triage } };

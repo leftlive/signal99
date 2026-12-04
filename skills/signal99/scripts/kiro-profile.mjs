@@ -4,7 +4,6 @@ import { homedir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 
 const platformHome = homedir();
-const managedHome = join(platformHome, ".local", "share", "signal99-kiro");
 
 function privateDirectory(path, root = false) {
   mkdirSync(path, { recursive: true, mode: 0o700 });
@@ -33,7 +32,8 @@ function executable(path) {
 
 export function kiroProfile(env = process.env) {
   const override = env.SIGNAL99_KIRO_BIN;
-  const home = env.SIGNAL99_KIRO_HOME ?? managedHome;
+  // Default: the user's own Kiro login, HOME and config. SIGNAL99_KIRO_HOME is an optional isolated profile.
+  const home = env.SIGNAL99_KIRO_HOME;
   const cwd = process.cwd();
   const paths = (env.PATH ?? "").split(delimiter).filter((path) => {
     if (!isAbsolute(path)) return false;
@@ -43,12 +43,13 @@ export function kiroProfile(env = process.env) {
       return real !== workspace && !real.startsWith(workspace + "/");
     } catch { return false; }
   });
-  if (!isAbsolute(home) || (override !== undefined && !isAbsolute(override))) return { state: "failed" };
+  if ((home !== undefined && !isAbsolute(home)) || (override !== undefined && !isAbsolute(override))) return { state: "failed" };
   const candidates = [...paths, join(platformHome, ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"];
   const found = override ? [override] : [...new Set(candidates.map((path) => join(path, "kiro-cli")).filter(executable).map((path) => realpathSync(path)))];
   const [bin, ...alternatives] = found;
   if (!bin) return { state: "missing" };
   if (!executable(bin)) return { state: "failed" };
+  if (home === undefined) return { state: "unverified", bin, home: undefined, alternatives };
   try {
     const actualHome = realpathSync(platformHome);
     // Kiro rejects HOME and ancestors as profile overrides. Protect user
@@ -83,12 +84,24 @@ export function kiroProfile(env = process.env) {
 }
 
 export function kiroEnvironment(home, workspace) {
+  const own = {
+    KIRO_AGENT_CONFIG_DIR: join(workspace, "global-agents"), KIRO_RUNTIME_DIR: join(workspace, "kiro-runtime"),
+    TMPDIR: workspace, NO_COLOR: "1",
+  };
+  if (home === undefined) {
+    // The user's own login: keep their HOME and Kiro settings, pass nothing else along.
+    const keep = {};
+    for (const name of ["HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "KIRO_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
+      "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "DISPLAY", "WAYLAND_DISPLAY"]) {
+      if (process.env[name]) keep[name] = process.env[name];
+    }
+    return { ...keep, HOME: keep.HOME ?? platformHome, PATH: "/usr/bin:/bin", ...own };
+  }
   return {
     HOME: home, USERPROFILE: home, KIRO_HOME: join(home, ".kiro"),
-    KIRO_AGENT_CONFIG_DIR: join(workspace, "global-agents"), KIRO_RUNTIME_DIR: join(workspace, "kiro-runtime"),
     XDG_CONFIG_HOME: join(home, ".config"), XDG_DATA_HOME: join(home, ".local", "share"),
     XDG_STATE_HOME: join(home, ".local", "state"), XDG_CACHE_HOME: join(home, ".cache"),
-    PATH: "/usr/bin:/bin", TMPDIR: workspace, NO_COLOR: "1",
+    PATH: "/usr/bin:/bin", ...own,
   };
 }
 
@@ -100,7 +113,7 @@ function readCli(bin, args, cwd, env, timeout = 8000) {
 }
 
 export async function probeKiro(profile, cwd) {
-  if (!profile.bin || !profile.home) return profile.state;
+  if (!profile.bin) return profile.state;
   const env = kiroEnvironment(profile.home, cwd);
   let supported;
   for (const candidate of [profile.bin, ...profile.alternatives]) {

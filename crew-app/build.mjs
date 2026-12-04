@@ -16,6 +16,8 @@ if (process.env.SIGNAL99_RELEASE_MANIFEST) {
   await cp(process.env.SIGNAL99_RELEASE_MANIFEST, join(output, "skills", "signal99", "release.json"));
 }
 await cp("LICENSE", join(output, "LICENSE"));
+// The bundled server reads the approval hook sender next to server.mjs (approvals.mjs uses import.meta.url).
+await cp("skills/signal99/scripts/approval-send.mjs", join(output, "approval-send.mjs"));
 await cp("apps/web/dist", join(output, "web"), { recursive: true });
 await build({
   entryPoints: {

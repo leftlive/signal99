@@ -18,7 +18,7 @@ async function optional(path) {
   catch (error) { if (error.code === "ENOENT") return null; throw error; }
 }
 
-async function executable(name) {
+export async function executable(name) {
   for (const directory of (process.env.PATH ?? "").split(delimiter)) {
     if (!directory) continue;
     const path = resolve(directory, name);
@@ -27,7 +27,7 @@ async function executable(name) {
   }
 }
 
-async function projectRoot(selection) {
+export async function projectRoot(selection) {
   const cwd = selection ? await realpath(selection) : process.cwd();
   const git = spawnSync("git", ["rev-parse", "--show-toplevel"], { cwd, encoding: "utf8", timeout: 1500 });
   const root = await realpath(git.status === 0 ? git.stdout.trimEnd() : cwd);
@@ -49,7 +49,7 @@ async function configHome(path) {
 function versionSupported(client, version) {
   const [major, minor, patch] = version.split(".").map(Number);
   // Scope writes to the documented client series verified for this installer.
-  return client === "codex" ? major === 0 && minor === 172 :
+  return client === "codex" ? major === 0 && (minor === 172 || minor === 173) :
     major === 2 && minor === 1 && patch >= 334;
 }
 
@@ -109,7 +109,7 @@ async function policy(client, home, project) {
   return null;
 }
 
-async function inspect(client, project) {
+export async function inspect(client, project) {
   const binary = await executable(clients[client]);
   const defaultHome = join(await realpath(homedir()), client === "codex" ? ".codex" : ".claude");
   const home = await configHome(resolve((client === "codex" ? process.env.CODEX_HOME : process.env.CLAUDE_CONFIG_DIR) || defaultHome));
@@ -214,6 +214,16 @@ export async function approvals(action, args, { root, info, saveJson, saveFile, 
   if (selected.scopes[scope].status === "managed_layer") throw new Error("The target is a managed configuration layer");
   return withLock(async () => {
     let grant = await readGrant();
+    if (action === "install" && !grant) {
+      for (const name of await readdir(root)) {
+        if (!/^watch-[a-f0-9]{32}\.json$/.test(name)) continue;
+        const watch = JSON.parse(await optional(join(root, name)));
+        if (watch?.host === client && watch.secret && watch.events.includes(event) &&
+            (scope === "user" || watch.project === project)) {
+          throw new Error("The project watch already observes this client's approvals");
+        }
+      }
+    }
     if (grant && (grant.path !== path || grant.scope !== scope)) {
       throw new Error("Client is already registered at " + grant.path + ". Revoke it from its original scope first");
     }

@@ -33,7 +33,7 @@ try {
   const main = await until(() => context.pages().find((p) => p.url().startsWith(dashboard) && !p.url().includes("/popout/")), "No dashboard");
   const output = {};
   await main.goto(dashboard + "/apps/signal99");
-  await main.getByRole("button", { name: "Dead-Line Dan" }).waitFor({ timeout: 15000 });
+  await main.getByRole("button", { name: "Chat with Dan, the on-call assistant" }).waitFor({ timeout: 15000 });
   const appRequest = (path, body) => main.evaluate(async ({ path, body }) => {
     const r = await fetch(path, body ? {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
@@ -47,7 +47,7 @@ try {
   await appRequest("/apps/signal99/api/setup/desktop", { receiver: true, dan: true });
 
   const agent = await appRequest("/api/agents/detail/signal99-pager-sender");
-  assert.equal(agent.body.displayName, "Dead-Line Dan");
+  assert.equal(agent.body.displayName, "Dead-Line Dan · on-call assistant");
   output.agent = { id: agent.body.name, label: agent.body.displayName, allowedTools: agent.body.allowedTools?.length };
   const config = await appRequest("/apps/signal99/api/setup/status");
   assert.equal(config.status, 200);
@@ -84,7 +84,7 @@ try {
   assert.equal(output.receiverShell.alpha, "rgba(0, 0, 0, 0)");
   assert.equal(output.dan.edgeAlpha, 0);
   assert.equal(output.dan.sameDocument, true);
-  await dan.locator(`[aria-label="Dead-Line Dan"]`).screenshot({ path: evidence + "/crew-native-dan.png", omitBackground: true });
+  await dan.locator(`[aria-label="Dan, your on-call assistant"]`).screenshot({ path: evidence + "/crew-native-dan.png", omitBackground: true });
   await receiver.screenshot({ path: evidence + "/crew-native-receiver.png", omitBackground: true });
   await receiver.getByRole("button", { name: "Close desktop pager" }).click();
   await until(() => !windowFor("receiver"), "Receiver did not close");
@@ -107,19 +107,19 @@ try {
   }, "Isolated Kiro fixture not ready");
   output.triage = status.setup;
   await direct("/api/crew/rules/dan-prototype", { preset: "DEEP" });
-  const frame = main.frameLocator(`iframe[title="SIGNAL-99 Exchange dashboard"]`);
+  const frame = main.frameLocator(`iframe[title="SIGNAL-99 control panel"]`);
   await frame.locator("body").evaluate(() => {
     localStorage.removeItem("signal99:crew-guide-done:v3:dan-prototype");
     localStorage.removeItem("signal99:crew-guide-done:v3:dan-prototype:run");
   });
   await main.reload();
   await frame.getByTestId("try-once-btn").click();
-  await frame.getByText("Routine update · DROP", { exact: false }).waitFor();
-  await frame.getByText("Blocker needing a decision · PASS", { exact: false }).waitFor();
-  await main.setViewportSize({ width: 320, height: 820 });
-  await main.screenshot({ path: evidence + "/crew-sidebar-320.png" });
-  await main.setViewportSize({ width: 440, height: 820 });
-  await main.screenshot({ path: evidence + "/crew-sidebar-440.png" });
+  await frame.getByText("Routine update · filtered out", { exact: false }).waitFor();
+  await frame.getByText("Blocker that needs a decision · sent to you", { exact: false }).waitFor();
+  await main.setViewportSize({ width: 1000, height: 700 });
+  await main.screenshot({ path: evidence + "/crew-panel-1000.png" });
+  await main.setViewportSize({ width: 1430, height: 850 });
+  await main.screenshot({ path: evidence + "/crew-panel-1430.png" });
   const demo = (await (await direct("/api/pages/dan-prototype")).json()).pages.find((p) => p.demonstration && p.state === "ringing");
   await windowFor("receiver").getByRole("button", { name: "ACK", exact: true }).click();
   await until(async () => (await (await direct("/api/signals/dan-prototype/" + demo.signalId)).json()).page.ackedAt, "Demo missing server ACK");

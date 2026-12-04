@@ -51,7 +51,7 @@ try {
   // legacy Git checkout. Install production dependencies only in the archive.
   for (const path of ["package.json", "package-lock.json", "LICENSE", "scripts/hooks",
     ".kiro/agents", ".kiro/settings/mcp.json", ".kiro/steering", ".kiro/skills/signal99-duty-handoff",
-    "skills/signal99/scripts", "crew-app/runtime.mjs", "crew-app/channel.mjs",
+    "skills/signal99/scripts", "crew-app/runtime.mjs", "crew-app/channel.mjs", "crew-app/version.mjs",
     ...["apps/server", "apps/web", "packages/duty", "packages/mcp-server"].flatMap((workspace) => [
       workspace + "/package.json", workspace + "/dist",
     ])]) {

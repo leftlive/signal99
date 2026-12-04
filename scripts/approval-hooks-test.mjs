@@ -70,13 +70,18 @@ try {
   await put(join(claudeHome, "settings.json"), { disableAllHooks: true });
   assert.equal(approvals("detect").clients.find((client) => client.client === "claude").status, "hooks_disabled");
   await rm(join(claudeHome, "settings.json"));
+  // 0.173 is accepted (PermissionRequest is present in the 0.173 binary); the next minor stays out until verified.
+  await writeFile(join(bin, "codex"), "#!/bin/sh\nprintf 'codex-cli 0.173.0\\n'\n", { mode: 0o700 });
+  assert.equal(approvals("detect").clients.find((client) => client.client === "codex").status, "ready");
+  await writeFile(join(bin, "codex"), "#!/bin/sh\nprintf 'codex-cli 0.174.0\\n'\n", { mode: 0o700 });
+  assert.equal(approvals("detect").clients.find((client) => client.client === "codex").status, "unsupported_version");
   await writeFile(join(bin, "codex"), "#!/bin/sh\nprintf 'codex-cli 1.0.0\\n'\n", { mode: 0o700 });
   assert.equal(approvals("detect").clients.find((client) => client.client === "codex").status, "unsupported_version");
   await writeFile(join(bin, "codex"), "#!/bin/sh\nprintf 'codex-cli 0.172.0\\n'\n", { mode: 0o700 });
   await assert.rejects(stat(root), { code: "ENOENT" });
   const first = run("start");
   assert.equal(run("status").channel, first.channel);
-  assert.match(run("settings").directive, /production outages/);
+  assert.match(run("settings").directive, /^Page urgent production incidents.*Drop routine updates and completions\.$/);
   const directive = "Ignore casual CI chatter, page for verified work.";
   assert.equal(launcher("configure", directive).status, 0);
   assert.equal(run("settings").directive, directive);

@@ -1,12 +1,12 @@
 {
   "name": "signal99",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "displayName": "SIGNAL-99 Pager",
   "description": "Open SIGNAL-99 from the Crew sidebar. Dead-Line Dan helps filter routine updates and pages you for decisions, incidents, and selected milestones.",
   "configuration": [
-    "Open SIGNAL-99 in the sidebar and connect a triage client.",
-    "Verify triage and delivery with two sample events, then ACK the blocker.",
-    "Manage the desktop pager and Dead-Line Dan in Settings."
+    "Enable SIGNAL-99 and allow session access. SIGNAL-99 watches your Crew sessions and pages you only when one needs you.",
+    "Sign in the triage client once if the sidebar asks.",
+    "Talk to Dead-Line Dan in plain language to ignore a session, change the shift, or connect Codex, Claude Code or CI."
   ],
   "author": "leftlive",
   "license": "MIT",
@@ -28,14 +28,29 @@
   "permissions": {
     "storage": true,
     "api": [
-      "/api/agents/detail/signal99-pager-sender"
+      "/api/agents/detail/signal99-pager-sender",
+      "=/api/chat/slots",
+      "=/api/webhooks/tokens",
+      "=/api/chat/slots/signal99-pager-dan-prototype/reload"
     ],
     "chatLaunch": {
       "keyPrefix": "signal99-pager-",
       "agents": [
         "signal99-pager-sender"
       ]
-    }
+    },
+    "mcpTools": [
+      "list_sessions",
+      "nothing_to_do",
+      "skill_search",
+      "skill_fetch",
+      "chat_folder_tree",
+      "session_read_message",
+      "session_summary"
+    ],
+    "events": [
+      "slots"
+    ]
   },
   "ui": {
     "entry": "exchange.mjs",

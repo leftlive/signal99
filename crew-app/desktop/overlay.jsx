@@ -108,10 +108,10 @@ export default function DanOverlay() {
           left: display.x, top: display.y, right: display.x == null ? 24 : undefined,
           bottom: display.y == null ? 58 : undefined }}
       >
-        <canvas ref={canvas} className="s99-dan-frame" aria-label="Dead-Line Dan" width={size} height={size} />
+        <canvas ref={canvas} className="s99-dan-frame" aria-label="Dan, your on-call assistant" width={size} height={size} />
         {firstFrame && <div className="s99-dan-board">{board.heading}<b>{board.count}</b></div>}
         <button className="s99-dan-hit" ref={hit} type="button" tabIndex={-1}
-          aria-label="Open SIGNAL-99 Receiver"
+          aria-label="Show the SIGNAL-99 pager"
           onPointerDown={(event) => {
             if (event.button !== 0) return;
             syncAnimation(true);

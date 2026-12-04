@@ -14,12 +14,16 @@ import { kiroProfile } from "../../../skills/signal99/scripts/kiro-profile.mjs";
 import { macArguments, macCommand, macConfirm } from "../../../skills/signal99/scripts/mac.mjs";
 import { releaseManifest } from "../../../skills/signal99/scripts/release.mjs";
 import { inspectSetup } from "../../../skills/signal99/scripts/setup.mjs";
+import { readQueuedSignal } from "./analysis-queue.js";
 import { cliState, refreshCli } from "./cli-triage.js";
+import { canConnectTool } from "./coding-tools.js";
+import { createWatch, mountCrewWatchAgent, mountCrewWatchOwner, mountCrewWatchSummary } from "./crew-watch.js";
 import { currentProfile, profileStatus, refreshKiroProfile } from "./kiro-status.js";
 import { checkOperatorAuth } from "./operator-auth.js";
 import { finishRing, listPages, reserveRing } from "./pages.js";
 import { ingestSignal } from "./signal-ingest.js";
-import { broadcast, channels } from "./store.js";
+import { broadcast, channels, getOrCreateChannel } from "./store.js";
+import { shiftPresetIndex, shiftPresets } from "./shift-presets.js";
 import {
   aiStatus,
   effectiveMode,
@@ -35,6 +39,7 @@ type CrewSetupContext = {
   dataDir: string;
   token: string;
   approvalNonce: string;
+  upgradedFrom021: boolean;
   getPort: () => number;
   healthBrief: () => { mode: ReturnType<typeof effectiveMode>; ai: ReturnType<typeof aiStatus> };
 };
@@ -309,7 +314,7 @@ export function mountCrewSetup(app: Hono, ctx: CrewSetupContext): void {
     if (typeof body?.receiver === "boolean") next.receiver = body.receiver;
     if (typeof body?.dan === "boolean") next.dan = body.dan;
     if (body?.audioOwner === "mac" && !(await inspectMacStatus(process.env.SIGNAL99_CREW_SKILL)).connected) {
-      return c.json({ error: "mac_not_connected", message: "The standalone Mac pager has not confirmed its connection." }, 409);
+      return c.json({ error: "mac_not_connected", message: "The separate Mac pager app has not confirmed its connection yet." }, 409);
     }
     if (body?.audioOwner === "crew" || body?.audioOwner === "mac") next.audioOwner = body.audioOwner;
     if (body?.open === true && next.receiver) next.openRequest = randomBytes(12).toString("hex");
@@ -388,16 +393,16 @@ export function mountCrewSetup(app: Hono, ctx: CrewSetupContext): void {
   app.post("/api/setup/triage-authorize", bodyLimit({ maxSize: 4096 }), async (c) => {
     const body = await c.req.json().catch(() => ({}));
     const requested = aiStatus().client;
-    if (body?.client !== requested) return c.json({ error: "client_selection_changed", message: "The triage client changed. Refresh and try again." }, 409);
-    if (nativeLoginStatus()?.status === "waiting") return c.json({ status: "authorizing", message: "Finish signing in in the Terminal window." }, 202);
+    if (body?.client !== requested) return c.json({ error: "client_selection_changed", message: "The AI filter changed. Refresh and try again." }, 409);
+    if (nativeLoginStatus()?.status === "waiting") return c.json({ status: "authorizing", message: "Finish signing in, in the Terminal window." }, 202);
     const probed = await (requested === "kiro" ? refreshKiroProfile() : refreshCli(requested, true)).catch(() => "failed");
     if (probed === "missing") {
       const label = requested === "kiro" ? "Kiro CLI" : requested === "claude" ? "Claude Code" : "Codex CLI";
-      return c.json({ error: "client_missing", message: `Install ${label} on this machine before connecting it.` }, 400);
+      return c.json({ error: "client_missing", message: `Install ${label} on this computer first.` }, 400);
     }
     if (probed === "restricted") {
       const label = requested === "claude" ? "Claude Code" : "Codex CLI";
-      return c.json({ error: "client_restricted", message: `This ${label} version or configuration has not passed tool-free verification.` }, 400);
+      return c.json({ error: "client_restricted", message: `This ${label} version or setup cannot be used as the AI filter here.` }, 400);
     }
     if (probed === "unverified" || aiStatus().setup === "ready") {
       await verifyTriageClient();
@@ -406,7 +411,7 @@ export function mountCrewSetup(app: Hono, ctx: CrewSetupContext): void {
         status: health.ai.setup ?? "failed",
         ...health,
         clients: summarizeClients(health.ai),
-        message: health.ai.setup === "ready" ? "Connection verified. Triage is ready." : "The client is signed in. Connection verification failed. Try again.",
+        message: health.ai.setup === "ready" ? "Connected. The AI filter is ready." : "You are signed in, but the check did not pass. Try again.",
       });
     }
     if (probed === "login") {
@@ -434,19 +439,19 @@ export function mountCrewSetup(app: Hono, ctx: CrewSetupContext): void {
             status: "authorizing",
             ...health,
             clients: summarizeClients(health.ai),
-            message: "Terminal is open for authorization. Status refreshes after you sign in.",
+            message: "A Terminal window is open for signing in. This page updates when you finish.",
           }, 202);
         } catch {
           login = undefined;
           return c.json({
             error: "authorize_launch_failed",
-            message: "Could not open Terminal for authorization. Use the SIGNAL-99 Skill to connect on the gateway host.",
+            message: "Could not open Terminal for the sign-in. Sign in from a terminal on the computer that runs Crew.",
           }, 500);
         }
       }
       return c.json({
         error: "manual_login_required",
-        message: "Open Terminal on the gateway host, sign in, and refresh.",
+        message: "Sign in from a terminal on the computer that runs Crew, then refresh.",
       }, 400);
     }
     const health = broadcastHealth(ctx.healthBrief);
@@ -454,7 +459,7 @@ export function mountCrewSetup(app: Hono, ctx: CrewSetupContext): void {
       status: health.ai.setup ?? "failed",
       ...health,
       clients: summarizeClients(health.ai),
-      message: "Could not check the client. Verify that the local CLI runs, then try again.",
+      message: "Could not check the tool. Make sure it runs in a terminal, then try again.",
     }, 400);
   });
 
@@ -477,7 +482,7 @@ export function mountCrewSetup(app: Hono, ctx: CrewSetupContext): void {
   // ---------------------------------------------------------------- one-click local mac install / configure
   app.post("/api/setup/install-mac", bodyLimit({ maxSize: 4096 }), async (c) => {
     if (process.platform !== "darwin") {
-      return c.json({ error: "not_macos", message: "Desktop installation requires a local macOS gateway." }, 400);
+      return c.json({ error: "not_macos", message: "The Mac pager app can only be installed from a Mac that runs Crew." }, 400);
     }
     const body = await c.req.json().catch(() => ({}));
     const showDan = typeof body?.showDan === "boolean" ? body.showDan : true;
@@ -487,7 +492,7 @@ export function mountCrewSetup(app: Hono, ctx: CrewSetupContext): void {
 
     const manifest = skill ? await releaseManifest(join(skill, "release.json")).catch(() => null) : null;
     if (!manifest?.mac || !skill) {
-      return c.json({ error: "asset_unavailable", message: "This package has no standalone Mac app. Use the Crew desktop or browser pager." }, 409);
+      return c.json({ error: "asset_unavailable", message: "This package has no separate Mac pager app. Use the desktop pager from Crew, or open the pager in a browser tab." }, 409);
     }
     try {
       const args = macArguments(manifest, base, DAN_CREW_CHANNEL, dan, manifest.candidate === true);
@@ -498,10 +503,10 @@ export function mountCrewSetup(app: Hono, ctx: CrewSetupContext): void {
       const mac = await inspectMacStatus(skill);
       return c.json({
         status: connected ? "connected" : "waiting_approval", mac,
-        message: connected ? "The standalone Mac pager is connected to this channel." : macConfirm,
+        message: connected ? "The separate Mac pager app is connected." : macConfirm,
       });
     } catch {
-      return c.json({ error: "install_failed", message: "Installation or channel verification failed. The installer attempted to restore the previous version. Check the architecture and macOS prompts." }, 500);
+      return c.json({ error: "install_failed", message: "The Mac pager app could not be installed or connected. The previous version was put back. Check the macOS prompts and try again." }, 500);
     }
   });
 
@@ -514,7 +519,7 @@ export function mountCrewSetup(app: Hono, ctx: CrewSetupContext): void {
     const scope = body?.scope === "user" ? "user" : "project";
     const project = typeof body?.project === "string" && isAbsolute(body.project) ? body.project : undefined;
     if ((!project && scope === "project") || (action !== "inspect" && body?.confirmed !== true)) {
-      return c.json({ error: "target_confirmation_required", message: "Select a local project and confirm the configuration scope." }, 400);
+      return c.json({ error: "target_confirmation_required", message: "Choose a project folder and tick the box that allows the change." }, 400);
     }
     if (action !== "inspect" && client !== "codex" && client !== "claude") return c.json({ error: "bad_client" }, 400);
     const approvalCtx = { ...makeApprovalContext(app, ctx), projectSelection: project };
@@ -523,9 +528,93 @@ export function mountCrewSetup(app: Hono, ctx: CrewSetupContext): void {
         await approvals(action, [client, scope, ...(scope === "user" ? ["--confirmed"] : [])], approvalCtx);
       }
       return c.json({ ok: true, approvals: await inspectApprovals(app, ctx, scope, project) });
-    } catch {
-      return c.json({ error: "approval_hook_failed", message: "Could not check or update managed hooks. Check the client version, configuration, and trust settings." }, 400);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message.replace(/\s+/g, " ").slice(0, 300) : "";
+      return c.json({ error: "approval_hook_failed", message: "Could not check or change the coding tool connection. Check the tool's version and settings." + (detail ? ` (${detail})` : "") }, 400);
     }
+  });
+
+  // ---------------------------------------------------------------- Crew session watch and the on-duty brief
+  const watch = createWatch(ctx.dataDir, DAN_CREW_CHANNEL, ctx.upgradedFrom021);
+  mountCrewWatchOwner(app, watch);
+  mountCrewWatchAgent(app, watch);
+  mountCrewWatchSummary(app, watch, DAN_CREW_CHANNEL);
+
+  // Facts for Dan's one on-duty message. Runs a labelled drill only when no real
+  // session is waiting and no drill ran before, so the first ring is real when it can be.
+  app.post("/api/crew/shift/start/:channelId", bodyLimit({ maxSize: 4096 }), async (c) => {
+    const channelId = DAN_CREW_CHANNEL;
+    const body = await c.req.json().catch(() => ({})) as { project?: unknown };
+    const before = watch.status();
+    const upgrade = before.announced === false && before.upgradedFrom021 === true;
+    if (!before.on) watch.control("on");
+    if (aiStatus().setup === "unverified") await verifyTriageClient().catch(() => {});
+    const ai = aiStatus();
+    const ch = getOrCreateChannel(channelId);
+    const index = shiftPresetIndex(ch.directive);
+    const shift = index >= 0 ? shiftPresets[index]!.label : "Custom";
+    const project = typeof body?.project === "string" && isAbsolute(body.project) ? body.project : undefined;
+    const tools = await inspectApprovals(app, ctx, "project", project).then(
+      // canConnect: the client can take the hook or already has it. An installed client
+      // outside the installer's supported versions is listed but not offered. No project is
+      // known yet, so a ready client counts; the install itself asks for the project.
+      ({ items }) => items.filter((item) => item.installed).map((item) => ({
+        client: item.client, name: item.name, connected: item.connected,
+        canConnect: canConnectTool(item), status: item.clientStatus,
+      })),
+      () => [],
+    );
+    type DrillResult = { event: string; decision: string; telegram?: string; reason: string };
+    let drill: { ran: boolean; ids?: string[]; reason?: string; results?: DrillResult[] } = { ran: false };
+    const waitingPage = watch.pendingSessionPages()[0];
+    const drillFile = join(ctx.dataDir, "drill.json");
+    const drilled = existsSync(drillFile);
+    if (before.upgradedFrom021) {
+      drill = { ran: false, reason: "upgrade" };
+    } else if (ai.setup !== "ready") {
+      drill = { ran: false, reason: "triage_not_ready" };
+    } else if (!waitingPage && !drilled && before.sessions.every((session) => session.decision !== "PASS")) {
+      const run = randomBytes(8).toString("hex");
+      const ids: string[] = [];
+      for (const [key, content] of [
+        ["routine", "DRILL: a scheduled progress check completed normally. No action needed."],
+        ["blocker", "DRILL: a release is blocked until the operator chooses one of two rollback options."],
+      ]) {
+        const result = await ingestSignal(channelId, {
+          source: "drill/" + key, sender: "crew:drill", content, dedup_key: `demo:drill:${run}:${key}`,
+        }, "ordinary", true);
+        if (result.status === 202) ids.push((result.body as { id: string }).id);
+      }
+      await saveJsonAtomic(drillFile, { at: new Date().toISOString(), ids });
+      // Wait for the real verdicts (up to 25 s) so Dan reports what happened under
+      // the current shift instead of assuming the blocker rang.
+      const deadline = Date.now() + 25_000;
+      const verdicts = () => ids.map((id) => readQueuedSignal(channelId, id));
+      while (Date.now() < deadline && verdicts().some((signal) => !signal || signal.triage.decision === "PENDING")) {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+      drill = {
+        ran: true, ids,
+        results: verdicts().map((signal, index) => ({
+          event: index === 0 ? "routine" : "blocker",
+          decision: signal?.triage.decision ?? "PENDING",
+          ...(signal?.triage.decision === "PASS" ? { telegram: `${signal.triage.urgency_code} ${signal.triage.pager_text}` } : {}),
+          reason: signal?.triage.reason ?? "",
+        })),
+      };
+    }
+    watch.control("announce");
+    const status = watch.status();
+    return c.json({
+      upgrade,
+      triage: { client: ai.client, setup: ai.setup },
+      shift,
+      watching: status.watching,
+      binned: status.binned,
+      waiting: status.sessions.filter((session) => session.page && session.page !== "resolved"),
+      tools,
+      drill,
+    });
   });
 
   app.post("/api/demo/try-once", bodyLimit({ maxSize: 4096 }), async (c) => {

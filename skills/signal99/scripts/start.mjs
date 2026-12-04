@@ -9,6 +9,7 @@ import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { approvals } from "./approvals.mjs";
+import { hosts, watch } from "./watch.mjs";
 import { kiroProfile, kiroEnvironment, probeKiro } from "./kiro-profile.mjs";
 import { inspectSetup, setupLinks } from "./setup.mjs";
 import { downloadVerified, releaseAsset, releaseManifest } from "./release.mjs";
@@ -23,6 +24,7 @@ const approvalConnection = join(root, "approval-connection.json");
 const legacyProfile = join(root, "shift.json");
 const rulesFile = join(root, "pages.json.rules");
 const source = process.env.SIGNAL99_START_SOURCE ?? "https://github.com/leftlive/signal99.git";
+const deepWork = "Page urgent production incidents (911), including outages, payment failures, and active security incidents, and blockers that need a human decision (404). Drop routine updates and completions.";
 
 async function readJson(path) {
   try { return JSON.parse(await readFile(path, "utf8")); }
@@ -105,10 +107,18 @@ async function details(info, result) {
   const setup = await inspectSetup(info.url, info.channel);
   const kiro = !result.ai?.client || result.ai.client === "kiro";
   return { ...setup, workspace: project, revision: info.revision, ...(kiro ? { kiro: result.ai } : {}),
-    ...(kiro && ["login", "checking", "unverified", "failed"].includes(result.ai?.setup) ? {
-      kiroConnect: { command: "kiro-login", instruction: "Ask the signal99-start Skill to connect SIGNAL-99’s dedicated Kiro profile." },
+    // Triage uses the user's own Kiro login. Only a signed-out user is asked to sign in.
+    ...(kiro && result.ai?.setup === "login" ? {
+      kiroConnect: { command: "kiro-login", instruction: "Kiro is signed out. Ask the signal99-start Skill to sign in to your Kiro account." },
     } : {}),
-    firstUse: "Open the receiver. Only after explicit approval, run test-page --confirmed, then ACK in the receiver." };
+    firstUse: "Open the receiver. Ask Dan to ignore a session, change shifts, pause watching, or connect local CI." };
+}
+
+function watchRequest(info, body) {
+  return request(info, "/local/watch-control", {
+    headers: { authorization: "Bearer " + info.token, "content-type": "application/json" },
+    ...(body ? { method: "POST", body: JSON.stringify(body) } : {}),
+  }).then((response) => response.json());
 }
 
 async function connectKiro(info, args) {
@@ -121,7 +131,7 @@ async function connectKiro(info, args) {
   const config = kiroProfile();
   if (!config.bin) throw new Error(config.state === "missing"
     ? "Kiro CLI is not installed. Install Kiro CLI V3 from kiro.dev, then ask the Skill to connect again."
-    : "The configured Kiro executable or dedicated profile is invalid.");
+    : "The configured Kiro executable or profile is invalid.");
   if (option === "--prepare") {
     const terminal = await nativeLoginEntry("Kiro", ["kiro-login", "--foreground"], info);
     console.log(JSON.stringify({ handoff: terminal }));
@@ -131,7 +141,7 @@ async function connectKiro(info, args) {
   try {
     for (const name of ["global-agents", "kiro-runtime"]) await mkdir(join(workspace, name), { mode: 0o700 });
     const observed = await probeKiro(config, workspace);
-    if (observed === "failed") throw new Error("Kiro CLI V3 status check failed in the dedicated profile.");
+    if (observed === "failed") throw new Error("Kiro CLI V3 status check failed.");
     if (observed === "login") {
       if (!process.stdin.isTTY) {
         if (option === "--foreground" || process.platform !== "darwin") {
@@ -156,7 +166,7 @@ async function connectKiro(info, args) {
           },
         });
       }, info.crew ?? root);
-      if (await probeKiro(config, workspace) !== "unverified") throw new Error("Kiro did not confirm sign-in to the dedicated profile.");
+      if (await probeKiro(config, workspace) !== "unverified") throw new Error("Kiro did not confirm the sign-in.");
     }
     // The daemon may still have a cached signed-out status. Wait for the
     // normal refresh to observe this profile before asking it to verify ACP.
@@ -431,6 +441,7 @@ async function provision() {
     run("npm", ["run", "build", "--workspaces"], { cwd: project, stdio: ["ignore", 2, 2] });
     await saveJson(join(root, "installed.json"), { source, revision });
   }
+  const firstInstance = !info;
   const port = await availablePort(info?.port);
   const socketDir = await mkdtemp(join(tmpdir(), "s99-"));
   info = { port, url: "http://127.0.0.1:" + port, socket: join(socketDir, "s"),
@@ -444,6 +455,7 @@ async function provision() {
   })) {
     const legacy = await readJson(legacyProfile);
     if (legacy?.directive) await saveJson(rulesFile, { [info.channel]: { directive: legacy.directive, active: true } });
+    else if (firstInstance) await saveJson(rulesFile, { [info.channel]: { directive: deepWork, active: true } });
   }
   await saveJson(runtime, info);
   const log = await open(join(root, "server.log"), "a", 0o600);
@@ -518,18 +530,42 @@ async function recoverSetupLock(path) {
   }
 }
 
-async function withLock(action, location = root) {
+async function withLock(action, location = root, wait = false) {
   await mkdir(location, { recursive: true, mode: 0o700 });
   const path = join(location, "setup.lock");
   let lock;
-  try { lock = await open(path, "wx", 0o600); }
-  catch (error) {
-    if (error.code !== "EEXIST") throw error;
-    if (!await recoverSetupLock(path)) throw new Error("Another setup is running. Retry when it finishes.");
-    lock = await open(path, "wx", 0o600);
+  const deadline = Date.now() + 90_000;
+  while (!lock) {
+    try { lock = await open(path, "wx", 0o600); }
+    catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      if (await recoverSetupLock(path)) continue;
+      if (!wait || Date.now() >= deadline) throw new Error("Another setup is running. Retry when it finishes.");
+      await delay(150);
+    }
   }
   try { await lock.writeFile(String(process.pid)); return await action(); }
   finally { await lock.close(); await rm(path, { force: true }); }
+}
+
+/** `--crew <data> watch install|status|revoke <host> [project]` and `watch sessions|pause|resume|ignore <key>`. */
+async function crewWatch(info, args) {
+  const data = info.crew;
+  const approval = await readJson(join(data, "approval-connection.json"));
+  if (!approval?.nonce || approval.port !== Number(new URL(info.url).port)) throw new Error("Open SIGNAL-99 in Crew once, then try again.");
+  const live = { ...info, approvalNonce: approval.nonce };
+  const [action, target, selection, ...extra] = args;
+  if (extra.length) throw new Error("Too many watch arguments");
+  if (action === "sessions" && !target) return watchRequest(live);
+  if (["pause", "resume"].includes(action) && !target) return watchRequest(live, { action });
+  if (action === "ignore" && target && !selection) return watchRequest(live, { action, key: target });
+  if (!["install", "status", "revoke"].includes(action) || !target) {
+    throw new Error("Usage: --crew <data> watch install|status|revoke <host> [project] | sessions | pause | resume | ignore <session key>");
+  }
+  // The hook sender needs a stable key for its correlation hashes; the Crew server has no runtime.json.
+  const key = join(data, "watch-key.json");
+  if (!await readJson(key)) await saveJson(key, { token: randomBytes(32).toString("base64url") });
+  return withLock(() => watch(action, target, selection, { root: data, info: live, request, saveJson, saveFile }), data);
 }
 
 async function main() {
@@ -541,12 +577,17 @@ async function main() {
   }
   if (argv[0] === "--crew") {
     const [, data, command, ...args] = argv;
-    if (!data || !["triage-client", "triage-login", "verify-triage"].includes(command)) {
-      throw new Error("Usage: --crew /absolute/crew/apps/signal99/data triage-client|triage-login|verify-triage");
+    if (!data || !["triage-client", "triage-login", "verify-triage", "watch"].includes(command)) {
+      throw new Error("Usage: --crew /absolute/crew/apps/signal99/data triage-client|triage-login|verify-triage|watch");
     }
     const { port, token } = await readJson(join(resolve(data), "connection.json")) ?? {};
     if (!Number.isInteger(port) || port < 1 || port > 65535 || !/^[A-Za-z0-9_-]{43}$/.test(token ?? "")) throw new Error("Start the trusted SIGNAL-99 Crew App first.");
     const info = { url: "http://127.0.0.1:" + port, token, channel: "dan-prototype", crew: resolve(data) };
+    if (command === "watch") {
+      // A CLI host joins the Crew server: same queue, rules, pages and pager as Crew itself.
+      console.log(JSON.stringify(await crewWatch(info, args)));
+      return;
+    }
     const [client, option, attempt] = args;
     if (command === "triage-login" && option === "--launch-native") {
       if (process.platform !== "darwin" || !/^[a-f0-9]{24}$/.test(attempt ?? "")) throw new Error("No supported native Terminal handoff.");
@@ -590,7 +631,23 @@ async function main() {
     console.log("Verified runtime installed. Run start to reconnect your existing instance.");
     return;
   }
-  if (command === "start") { console.log(JSON.stringify(await withLock(provision))); return; }
+  if (command === "start") {
+    const [host, currentProject, ...extra] = args;
+    if (extra.length || (host && !Object.hasOwn(hosts, host))) throw new Error("Usage: start [kiro|codex|claude [project]]");
+    const result = await withLock(async () => {
+      const details = await provision();
+      if (!host) return details;
+      const info = await readJson(runtime);
+      let coverage;
+      try { coverage = await watch("onboard", host, currentProject, { root, info, request, saveJson, saveFile }); }
+      catch (error) { coverage = { host, status: "unavailable", reason: error.message }; }
+      const eligible = ["connected", "waiting_for_session", "waiting_for_project_or_hook_trust"].includes(coverage.status);
+      const firstRing = eligible ? await watchRequest(info, { action: "drill" }) : undefined;
+      return { ...details, coverage, firstRing };
+    }, root, true);
+    console.log(JSON.stringify(result));
+    return;
+  }
   const info = await readJson(runtime);
   if (command === "_serve") { await daemon(info); return; }
   if (command === "stop") {
@@ -606,10 +663,61 @@ async function main() {
     console.log(stopped ? "Stopped SIGNAL-99" : "No managed service running");
     return;
   }
+  if (command === "watch" && ["status", "revoke"].includes(args[0])) {
+    const [action, host, selection, ...extra] = args;
+    if (extra.length || !host) throw new Error("Usage: watch status|revoke <host> [project]");
+    const live = await control(info, "status");
+    const result = await withLock(() => watch(action, host, selection, { root, info: live ? info : null, request, saveJson, saveFile }));
+    console.log(JSON.stringify(result));
+    return;
+  }
   if (!await control(info, "status")) throw new Error("Run start first");
   await checkRuntimeRelease(await packagedRelease(), info);
+  if (command === "watch") {
+    const [action, target, selection, ...extra] = args;
+    if (extra.length) throw new Error("Too many watch arguments");
+    let result;
+    if (action === "sessions" && !target) result = await watchRequest(info);
+    else if (["pause", "resume"].includes(action) && !target) result = await watchRequest(info, { action });
+    else if (action === "ignore" && target && !selection) result = await watchRequest(info, { action, key: target });
+    else if (action === "install" && target) {
+      result = await withLock(() => watch(action, target, selection, { root, info, request, saveJson, saveFile }));
+    } else throw new Error("Usage: watch sessions|pause|resume|ignore <session key>|status|install|revoke <host> [project]");
+    console.log(JSON.stringify(result));
+    return;
+  }
   if (["triage-client", "triage-login", "verify-triage"].includes(command)) {
     await triageSetup(info, command, ...args);
+    return;
+  }
+  if (command === "ci") {
+    const [action, name, ...extra] = args;
+    if (!["connect", "revoke"].includes(action) || !/^[a-z0-9][a-z0-9-]{0,47}$/.test(name ?? "") || extra.length) {
+      throw new Error("Usage: ci connect|revoke <local-source-slug>");
+    }
+    const result = await withLock(async () => {
+      const location = join(root, "ci-" + name + ".json");
+      const credential = join(root, "ci-" + name + ".token");
+      if (action === "revoke") {
+        await rm(location, { force: true });
+        await rm(credential, { force: true });
+        return { source: name, status: "revoked" };
+      }
+      const existing = await readJson(location);
+      const grant = existing ?? { channel: info.channel, secret: randomBytes(32).toString("hex") };
+      const path = "/local/duty-ci/" + name;
+      try {
+        if (!existing) await saveJson(location, grant);
+        const check = await request(info, path, { headers: { authorization: "Bearer " + grant.secret } });
+        if (!(await check.json()).ready) throw new Error("CI source self-check failed");
+        await saveFile(credential, grant.secret + "\n");
+        return { source: name, url: info.url + path, credential, status: "listener_verified" };
+      } catch (error) {
+        if (!existing) await rm(location, { force: true });
+        throw error;
+      }
+    });
+    console.log(JSON.stringify(result));
     return;
   }
   if (command === "kiro-login") { await connectKiro(info, args); return; }
@@ -669,7 +777,7 @@ async function main() {
     run("kiro-cli", kiroArgs, { cwd: project, env: environment(info) });
     return;
   }
-  throw new Error("Commands: start, status, check, settings, configure, upgrade-runtime, install-mac, test-page, kiro-login, operator, stop, approvals");
+  throw new Error("Commands: start, status, check, settings, configure, upgrade-runtime, install-mac, test-page, kiro-login, operator, stop, approvals, watch, ci");
 }
 
 main().catch((error) => { console.error("SIGNAL-99: " + error.message); process.exitCode = 1; });

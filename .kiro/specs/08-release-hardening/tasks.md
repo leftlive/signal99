@@ -1,6 +1,6 @@
 # Spec 08 — Release Hardening: Tasks
 
-> Integration verification for the 0.2.1 product baseline. Some checks
+> Integration verification for the 0.2.2 product baseline. Items 1–12 record work carried forward from 0.2.1. Some checks
 > were code reviews. Repeat release checks against the published source
 > revision. See [design](design.md) for implementation details.
 
@@ -42,8 +42,7 @@
 - [x] 6. Install text points at the release page and names Crew 0.14.1 in
       `README.md`, `README.en.md` and the Showcase install card. — done in
       `bb9c4a2`; evidence: `README.md:30`, `README.en.md:9-11`,
-      `ShowcaseSystemInstall.tsx:35`, `showcaseModel.ts:636`. The release
-      page itself is empty today (task 14).
+      `ShowcaseSystemInstall.tsx:35`, `showcaseModel.ts:636`. See task 14 for publication.
       — _REQ-149; P1-1, P2-4_
 - [x] 7. Agent shown as `Dead-Line Dan`; technical ID, MCP name and chat slot
       unchanged; the Agent prompt sends ordinary events to triage. — done in
@@ -78,29 +77,8 @@
       — _REQ-166_
 - [x] 12. Include the verification-status table in the [English README](../../../README.en.md).
       — _REQ-168_
-- [ ] 13. Rebuild the five release assets from the final merge commit. The
-      staged artifacts name revision `36b6802` and lack the `027dd98` English
-      interface. After the build: check `SHA256SUMS`, the revision in each
-      embedded `release.json`, and list the archive members for local paths
-      and `.kiro/settings/cli.json`.
-      — _REQ-146, REQ-151 (archive check); P1-1, P2-1_
-- [ ] 14. Publish: update the GitHub repository and create the Release that
-      the manifest URLs point at
-      (`github.com/leftlive/signal99/releases/download/v0.2.1/`), with the
-      Showcase deployed as the static offline site. Nothing is pushed; the
-      public repository has no Release.
-      — _REQ-146, REQ-149, REQ-171; P1-1, P1-2_
-- [ ] 15. Upgrade check from 0.2.1 in an isolated Crew gateway: compare chat
-      history, channel and shift rules before and after, and open an earlier
-      receipt's evidence link. Also exercise one interrupted runtime upgrade.
-      Not run on the candidate; the code does not touch the chat slot.
-      — _REQ-164, REQ-152, REQ-154; T1, P1-3_
-- [ ] 16. Rerun the integrated package with real accounts and Gatekeeper:
-      Kiro Crew with the real gateway, the unnotarized Mac ZIP first-launch
-      path on Apple Silicon and Intel, Claude Code and Codex CLI accounts
-      and native `PermissionRequest` events. Record each as real machine or
-      stand-in. The Mac release is ad-hoc signed and not notarized. Items
-      still pending from the earlier gateway run: real Crew
-      natural-language chat, listening by ear, pointer pass-through over a
-      wallpaper.
-      — _REQ-172; P1-1_
+- [ ] 13. Verify the 0.2.2 release artifacts from the frozen public source: main runtime, Skill and universal Mac ZIP, and the standalone Crew archive. Check checksums, embedded manifest revisions and archive contents.
+- [ ] 14. Verify both public v0.2.2 release download sets and prefixed offline Showcase after publication.
+- [ ] 15. Recheck the v0.2.1 to v0.2.2 upgrade using the published Crew archive. Existing isolated gateway evidence covers preservation of chat, channel, shift rules and ACKed pages. If a warm MCP process survives the chat reload, follow the one-line instruction to restart Crew. Interrupted runtime replacement and old receipt links require separate checks.
+- [ ] 16. Record the test environment for native accounts, macOS first launch with Gatekeeper, arm64 execution, native Crew overlay and audio. The universal Mac archive is ad hoc signed and unnotarized.
+- [ ] 17. Recheck CLI hooks and Crew session watch together on one Exchange. Fixtures cover same-channel CLI approval deduplication, CLI wait resolution and the Crew late-verdict pager gate. Earlier isolated gateway evidence covers the Crew wait and the same-server CLI hook fixture. A combined native CLI and signed-in Crew run remains open.

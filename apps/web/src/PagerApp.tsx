@@ -247,7 +247,7 @@ export default function PagerApp({ desktop }: { desktop?: DesktopReceiver } = {}
     setView((prev) => browseCursor(prev, step));
   }
 
-  const op =
+  const op = crew ? "DAN ON DUTY" :
     standby.op === "fresh" ? `OP ${fmtAge(standby.opAgeSec)}` : standby.op === "none" ? "OP NONE" : standby.op === "stale" ? "OP STALE" : "OP ?";
   const lcdMode = cur ? (cur.code === "404" || isSnoozed ? "amber" : "lit") : "off";
 
@@ -267,7 +267,7 @@ export default function PagerApp({ desktop }: { desktop?: DesktopReceiver } = {}
       RECEIPT
     </a>
   ) : (
-    <span className="rx-btn ev off" aria-hidden="true">NO EVIDENCE</span>
+    <span className="rx-btn ev off" aria-hidden="true">{crew ? "ONE-WAY" : "NO EVIDENCE"}</span>
   );
 
   return (

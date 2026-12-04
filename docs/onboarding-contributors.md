@@ -67,11 +67,11 @@ Crew 仓上传它自己构建的 `signal99-crew.tar.gz` 和 `SHA256SUMS`；
 ```sh
 node scripts/kiro-first-use-test.mjs
 node scripts/approval-hooks-test.mjs
-node scripts/probe-triage-tools.mjs claude "$(command -v claude)"
-node scripts/probe-triage-tools.mjs codex "$(command -v codex)"
+node scripts/session-watch-test.mjs
+node crew-app/smoke.mjs
 ```
 
-探针使用假凭据和回环模型替身，检查真实客户端的网络请求工具清单。用 `scripts/onboarding-kiro-live.mjs` 复验真实 Kiro 时只传入已经为本项目授权的专用配置目录。缺少授权时先生成专用原生入口，保留用户现有配置和会话。
+夹具使用临时配置和回环服务。线上 Kiro 登录与原生权限需单独验收。
 
 浏览器窄屏回归需先启动一个隔离候选服务，再设定 `PLAYWRIGHT_CORE` 和 `CHROMIUM_EXECUTABLE`，运行 `node scripts/browser-onboarding.mjs <loopback-origin> [截图目录]`。实际 Crew 安装和 Electron 桥模拟流程见 [Crew 桌面验证](../crew-app/desktop/README.md)。
 

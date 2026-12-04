@@ -28,9 +28,11 @@ scripts/install-skill.mjs 把该 Skill 安装到当前项目的宿主识别目�
 ### Kiro Crew
 
 1. 使用 Kiro Crew 0.14.1 或更高版本。解压同版 `signal99-crew.tar.gz`，在 Crew App Store 用本地路径选择其中的 `signal99` 目录。
-2. 核对执行权限，在 Crew 原生界面信任并启用 App。在侧栏打开 **SIGNAL-99**，按设置区提示操作。
-3. 核对当前频道、分诊客户端和 Web Receiver。需要授权或切换客户端时，在网关所在机器和账户完成。Mac 接收机的安装命令在用户本机执行。远程网关可直接使用同频道 Web Receiver。
-4. 分诊就绪后，点 **Verify triage and delivery**。两条示例都走真实分诊，在侧栏查看各自理由。阻塞电文到达后，在同页寻呼机按 **ACK**。
+2. 在 Crew 原生弹窗里确认一次执行信任。弹窗会列出 App 读取的会话列表路径 `=/api/chat/slots`。启用后 SIGNAL-99 开始盯你的 Crew 会话：会话开始等你时送一次分诊，按班次规则决定是否响铃。只有需要分诊的会话会把截短的标题和最后一条消息预览交给已选分诊客户端，发送前应用常见凭证格式的脱敏。预览只短时保留在内存，接收机显示固定格式电文。会话经列表确认不再等待才自动结案。列表缺项时保留待办，工作已完成可手动结案。
+3. Kiro 没登录时，SIGNAL-99 页面只显示一个 **Sign in to Kiro** 按钮。需要授权或切换客户端时，在网关所在机器和账户完成。Mac 接收机的安装命令在用户本机执行。远程网关可直接使用同频道 Web Receiver。
+4. 点 **Chat with Dan, the on-call assistant** 看上岗消息。之后直接用自己的话告诉他：忽略某个会话、换班次、接 Codex 或 Claude Code、接 CI。
+
+0.2.2 的 Crew 侧栏显示 TX-01 控制面板，D1 独立打开。默认复用 Kiro 登录。同机 CLI 项目可[接入 Crew 的同一 Exchange](crew-app/README.md#cli-hosts-on-the-same-machine)。原地更新时批准新增权限，提示重启时退出并重新打开 Crew，让 Dan 加载新版工具。见[更新指引](crew-app/README.md#updating-in-place)。
 
 ## 选择接收机
 
@@ -49,10 +51,10 @@ scripts/install-skill.mjs 把该 Skill 安装到当前项目的宿主识别目�
 
 | 入口 | 审批通知和明确发报 | 普通入站分诊 |
 | --- | --- | --- |
-| Kiro CLI | 本地受权 Operator 支持明确发报和 duty 交接。 | 实例默认值。使用专用授权和受限 ACP。真实 Kiro 已验证 PASS、DROP、规则保存和 ACK。 |
+| Kiro CLI | 本地受权 Operator 支持明确发报和 duty 交接。 | 实例默认值。复用普通 Kiro 登录并使用受限 ACP。真实 Kiro 已验证 PASS、DROP、规则保存和 ACK。 |
 | Claude Code | 可选装 `PermissionRequest` Hook，固定发 `404`。合成审批已验证运输，原生审批事件待验。 | 可明确绑定。候选对 2.1.335 验证独立单轮请求的工具清单为空。真实账户授权与在线决策待验。 |
-| Codex CLI | 0.172 系列可选装 `PermissionRequest` Hook，固定发 `404`。合成审批已验证运输，原生审批事件待验。 | 可明确绑定。候选对 0.173.0 验证独立单轮请求的工具清单为空。需通过专用入口授权 ChatGPT，真实账户在线决策待验。 |
-| Kiro Crew | Dead-Line Dan 可按用户明确要求向同频道发报。真实隔离网关已验证接收、ACK 和回执。 | 与 CLI 共用队列、规则和分诊约束。已有 Apple Silicon 隔离验收覆盖真实 Kiro 的 DROP 与 PASS。 |
+| Codex CLI | 项目 Hook 支持 0.172 和 0.173 系列。先前隔离验收中，新开的受信任 Codex 会话触发过一次原生审批寻呼。 | 可明确绑定。真实账户在线分诊待验。 |
+| Kiro Crew | 先前在隔离 Crew 0.14.1 网关验证了同服务的 CLI 审批夹具、投递、ACK 和回执。 | 先前用已登录 Kiro 验证了 Dan 上岗、会话等待时只发一次寻呼，以及原地更新后保留聊天和规则。 |
 
 一台 Exchange 实例一次绑定一个已选择的客户端。实例的事件接收、规则、排队、电文状态和 ACK 由本机服务处理。Crew 的本机是网关运行所在的机器。选定的客户端可能向其模型服务发送规则和事件摘要。未授权、离线、超时或回复无效时，事件留在待分析队列，可在恢复连接后重试。
 

@@ -12,7 +12,8 @@ const route = "/local/approval/:channel/:source";
 type Receipt = { key: string; at: number; id: string; duplicate: boolean };
 
 // Only the managed loopback launcher supplies this route's instance parameters.
-export function mountApprovalHooks(app: Hono, root: string, channel: string, nonce: string, port: number | (() => number)) {
+export function mountApprovalHooks(app: Hono, root: string, channel: string, nonce: string, port: number | (() => number),
+  watch?: { paused: () => boolean; approval: () => void }) {
   const recent = new Map<string, { at: number; key: string }>();
   app.use(route, async (c, next) => {
     const expectedPort = typeof port === "function" ? port() : port;
@@ -40,6 +41,7 @@ export function mountApprovalHooks(app: Hono, root: string, channel: string, non
     if (body?.event !== "PermissionRequest" || typeof body.key !== "string" ||
         !/^[a-f0-9]{64}$/.test(body.key) || typeof body.fallback !== "boolean" ||
         Object.keys(body).length !== 3) return c.json({ error: "invalid_event" }, 400);
+    if (watch?.paused()) return c.json({ paused: true }, 202);
 
     const now = Date.now();
     let key = `ext:${source}:${body.key}`;
@@ -62,6 +64,7 @@ export function mountApprovalHooks(app: Hono, root: string, channel: string, non
       source, content: messages[source], urgency_hint: "404", dedup_key: key,
     }, "approval");
     if (result && result.status !== 202) return c.json(result.body, result.status);
+    if (result && !result.body.duplicate) watch?.approval();
 
     // Read again after broadcast so independent concurrent events retain their receipts.
     try { history = JSON.parse(readFileSync(path, "utf8")); } catch { /* first receipt */ }

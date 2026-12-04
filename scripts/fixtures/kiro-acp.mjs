@@ -64,9 +64,12 @@ for await (const line of createInterface({ input: process.stdin })) {
     }
     assert.ok(!["wrong-agent", "wrong-model", "unsafe"].includes(mode), "Preflight must stop before sending the prompt");
     const scenario = {
+      "DRILL: a release is blocked until the operator chooses one of two rollback options.": cases["Approval blocked"],
+      "Crew session needs attention.": cases["Approval blocked"],
       "Production release is blocked: both rollback options require the on-call operator to choose one now.": cases["Approval blocked"],
       "Migration waiting for approval": cases["Approval blocked"],
       "Task blocked waiting approval": cases["Approval blocked"],
+      "The assistant explicitly requested a human decision before it can proceed.": cases["Approval blocked"],
       "production outage": cases["Production outage"],
       "Production down": cases["Production outage"],
       "approval needed": cases["Approval blocked"],
@@ -77,9 +80,11 @@ for await (const line of createInterface({ input: process.stdin })) {
       "Slug fix complete: tests green": ["200", "SLUG FIX COMPLETE: TESTS GREEN", input.policy.includes("deployment milestones")],
     };
     const [code, text, pass] = cases[input.event] ?? scenario[input.event] ??
-      (/^Payment 504 timeout/i.test(input.event) ? ["911", "PAYMENT 504 TIMEOUT", true] : ["001", "", false]);
+      (input.event.includes("SYNTHETICPREVIEWMARKER") ? ["404", "SYNTHETICPREVIEWMARKER", true] :
+        /^Payment 504 timeout/i.test(input.event) ? ["911", "PAYMENT 504 TIMEOUT", true] : ["001", "", false]);
     const answer = mode === "invalid" ? "bad JSON" : JSON.stringify({
-      decision: pass ? "PASS" : "DROP", urgency_code: code, pager_text: pass ? text : "", reason: "ACP test substitute",
+      decision: pass ? "PASS" : "DROP", urgency_code: code, pager_text: pass ? text : "",
+      reason: text === "SYNTHETICPREVIEWMARKER" ? text : "ACP test substitute",
     });
     send({ method: "session/update", params: { sessionId: "test-session", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: answer } } } });
     result({ stopReason: "end_turn" });
