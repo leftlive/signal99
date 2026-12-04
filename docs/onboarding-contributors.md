@@ -36,15 +36,29 @@ swift test --package-path apps/mac
 
 同一路径安装普通版本时，发布 Skill 中的 `release.json` 绑定版本、提交、运行时 SHA-256 和Mac 包 SHA-256。正式资产用相同版本真实存在的项目发布下载目录和生产 bundle ID。双架构产物可用经过验证的通用 App，在发布元数据中也可分别为两种架构登记产物。只有实际完成公证的包才能标记为 `notarized`。Crew 打包时传入同一份元数据。
 
-正式产物用合流后的同一个提交。每台 Mac 在干净 checkout 上运行 `SIGNAL99_RELEASE_BUILD=1 sh apps/mac/build-app.sh`，App 内会记录源提交。将两个架构的 App 分别存到独立目录，再传给打包脚本。若 Xcode 能构建两种架构，可额外设置 `SIGNAL99_MAC_UNIVERSAL=1` 并传一个通用 App。示例中的 tag 须替换为拟发布的 tag：
+正式产物使用固定的公开提交和 `.nvmrc` 中的 Node 版本。在干净 checkout 中构建。发布模式将 Swift 源路径映射到 `/signal99-source`，保留源提交标记，剥离链接器调试记录，再进行 ad hoc 签名和严格校验。
 
 ```sh
-node scripts/package-onboarding.mjs "$STAGING_DIR" \
+npm ci
+SIGNAL99_RELEASE_BUILD=1 SIGNAL99_MAC_UNIVERSAL=1 \
+  SIGNAL99_APP_OUTPUT="$MAC_APP" sh apps/mac/build-app.sh
+node scripts/package-onboarding.mjs "$MAIN_ASSETS" \
   "https://github.com/leftlive/signal99/releases/download/$RELEASE_TAG" \
-  "$ARM64_APP" unnotarized "$INTEL_APP" unnotarized
+  "$MAC_APP" unnotarized
+(cd "$MAIN_ASSETS" && shasum -a 256 -c SHA256SUMS)
 ```
 
-脚本从固定提交构建 Node 和 Web，核对原生 App 的源提交与架构，并把同一清单打入 Crew 和 Skill。发布站的 Showcase 仅部署静态 Web 资源和 `/showcase` 路由，日常 Exchange 保持回环，不代理给公共预览。
+可改为分别构建并传入 arm64 和 x86_64 的 App。使用新的输出目录。主仓
+`leftlive/signal99` 上传 `release.json`、`signal99-runtime.tar.gz`、
+`signal99-skill.tar.gz`、清单中的 Mac ZIP 和 `SHA256SUMS`。打包脚本会
+核对 App 的提交、版本、双架构覆盖与签名，并扫描展开后的归档。
+
+[独立 Crew 仓](https://github.com/leftlive/signal99-crew) 的
+`SIGNAL99_SOURCE_REVISION` 固定同一主仓提交。用该仓的 `build.sh`，
+通过 `SIGNAL99_RELEASE_MANIFEST` 传入上一步的 `release.json`。
+Crew 仓上传它自己构建的 `signal99-crew.tar.gz` 和 `SHA256SUMS`；
+该安装包内嵌相同的主仓清单。主仓的资产先发布，Crew 的可选 Mac 安装
+从主仓下载。Showcase 单独发布到 GitHub Pages，日常 Exchange 保持回环。
 
 对于现有 Git 安装回归，只在新的测试目录显式设置 `SIGNAL99_START_HOME`、`SIGNAL99_START_SOURCE` 和完整 `SIGNAL99_START_REV`。普通用户安装走预编译包。
 

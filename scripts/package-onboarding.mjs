@@ -25,9 +25,11 @@ const { version } = JSON.parse(candidate ? await readFile("package.json", "utf8"
 const manifest = { revision, version, ...(candidate ? { candidate: true } : {}) };
 const env = { ...process.env, PATH: dirname(process.execPath) + delimiter + process.env.PATH };
 const run = (cmd, args, cwd) => execFileSync(cmd, args, { cwd, stdio: "inherit", env });
+const checksum = async (name) => createHash("sha256").update(await readFile(join(output, name))).digest("hex");
+const archives = [];
 const asset = async (name) => releaseAsset({
   url: new URL(name, base).href,
-  sha256: createHash("sha256").update(await readFile(join(output, name))).digest("hex"),
+  sha256: await checksum(name),
 }, candidate);
 
 await mkdir(output, { recursive: true });
@@ -60,6 +62,7 @@ try {
   const archive = "signal99-runtime.tar.gz";
   run("tar", ["-czf", join(output, archive), "."], runtime);
   manifest.runtime = await asset(archive);
+  archives.push(archive);
   for (const { path: macApp, kind: macKind } of macInputs) {
     const plist = join(macApp, "Contents", "Info.plist");
     const entry = (key) => execFileSync("/usr/libexec/PlistBuddy", ["-c", "Print :" + key, plist], { encoding: "utf8" }).trim();
@@ -88,6 +91,7 @@ try {
     const zip = "signal99-mac-" + architectures.join("-") + (macKind === "notarized" ? "-notarized" : "") + ".zip";
     run("ditto", ["-c", "-k", "--keepParent", resolve(macApp), join(output, zip)]);
     const release = await asset(zip);
+    archives.push(zip);
     for (const arch of architectures) {
       manifest.mac.assets[arch] ??= {};
       manifest.mac.assets[arch][macKind] = release;
@@ -100,11 +104,11 @@ try {
   await cp(join(source, "skills", "signal99"), join(scratch, "skills", "signal99"), { recursive: true });
   await cp(join(output, "release.json"), join(scratch, "skills", "signal99", "release.json"));
   run("tar", ["-czf", join(output, "signal99-skill.tar.gz"), "skills/signal99"], scratch);
+  archives.push("signal99-skill.tar.gz");
   if (!candidate) {
-    execFileSync("npm", ["run", "build:crew"], {
-      cwd: source, stdio: "inherit", env: { ...env, SIGNAL99_RELEASE_MANIFEST: join(output, "release.json") },
-    });
-    run("tar", ["-czf", join(output, "signal99-crew.tar.gz"), "signal99"], join(source, "crew-app", "dist", "dan-prototype"));
+    run(process.execPath, ["scripts/audit-release.mjs", ...archives.map((name) => join(output, name))], source);
+    const checksums = await Promise.all(["release.json", ...archives].map(async (name) => `${await checksum(name)}  ${name}`));
+    await writeFile(join(output, "SHA256SUMS"), checksums.join("\n") + "\n");
   }
   console.log(output);
 } finally { await rm(scratch, { recursive: true, force: true }); }

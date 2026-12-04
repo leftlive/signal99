@@ -1,9 +1,9 @@
 #!/bin/sh
 # Package the SwiftPM executable as an ad-hoc signed .app (REQ-124).
 set -eu
-ROOT="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "$(dirname "$0")" && pwd -P)"
 cd "$ROOT"
-REPO="$ROOT/../.."
+REPO="$(cd "$ROOT/../.." && pwd -P)"
 ASSETS="$REPO/apps/web/public/assets/v3"
 ESBUILD="$REPO/node_modules/.bin/esbuild"
 test -x "$ESBUILD" || { echo "Run npm ci at the repository root before packaging." >&2; exit 1; }
@@ -17,6 +17,10 @@ if [ "${SIGNAL99_MAC_UNIVERSAL:-0}" = 1 ]; then
     set -- --arch arm64 --arch x86_64
 else
     set --
+fi
+if [ -n "$REVISION" ]; then
+    set -- "$@" -Xswiftc -file-prefix-map -Xswiftc "$REPO=/signal99-source" \
+        -Xswiftc -debug-prefix-map -Xswiftc "$REPO=/signal99-source"
 fi
 swift build -c release --product Signal99Pager "$@"
 BIN="$(swift build -c release --show-bin-path "$@")"
@@ -41,7 +45,11 @@ DAN="$APP/Contents/Resources/Dan"
 mkdir -p "$DAN"
 "$ESBUILD" "$ROOT/dan/player.ts" --bundle --format=iife --target=safari17 --outfile="$DAN/player.js"
 node "$ROOT/dan/copy-assets.mjs" "$ASSETS" "$DAN"
-if [ -n "$REVISION" ]; then printf '%s\n' "$REVISION" > "$APP/Contents/Resources/Signal99SourceRevision"; fi
+if [ -n "$REVISION" ]; then
+    printf '%s\n' "$REVISION" > "$APP/Contents/Resources/Signal99SourceRevision"
+    /usr/bin/strip -S "$APP/Contents/MacOS/Signal99Pager"
+fi
 printf 'APPL????' > "$APP/Contents/PkgInfo"
-codesign --force --sign - "$APP"
+/usr/bin/codesign --force --sign - "$APP"
+/usr/bin/codesign --verify --strict "$APP"
 echo "built $APP"

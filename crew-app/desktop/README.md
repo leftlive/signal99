@@ -4,4 +4,4 @@ Crew 0.14.1 manages the background receiver, the D1 window, and the Dan overlay.
 
 D1 uses the Crew transparent panel and shares the receiver controls and event stream. Crew supplies the drag behavior and the default reopening position. Dan remembers its position while running, and Crew restores the display. The overlay shows the pending-page chalkboard.
 
-See [0.2.1 verification](../../docs/verification/crew-0.2.1.md).
+See the [plugin guide](../README.md) for installation and smoke coverage.
