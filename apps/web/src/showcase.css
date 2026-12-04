@@ -31,6 +31,7 @@ body:has(.sc) {
   --tone-001: #e2e8f0;
   --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono: ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+  --font-pixel: "Press Start 2P", var(--font-mono);
   --dk-mono: var(--font-mono);
   --dk-sans: var(--font-sans);
 
@@ -159,7 +160,8 @@ body:has(.sc) {
   text-decoration: none;
   white-space: nowrap;
 }
-.sc .sc-brand { color: #f3f5f8; font: 800 15px/1 var(--font-mono); letter-spacing: 0.06em; }
+.sc .sc-brand { color: #f3f5f8; font: 400 19px/1 var(--font-pixel); letter-spacing: -0.02em; }
+.sc .sc-brand-dash { color: #9ee44a; }
 .sc :is(.sc-nav-link, .sc-footer a):hover { color: var(--lime); }
 
 .sc-hero {
@@ -258,7 +260,7 @@ body:has(.sc) {
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
-.sc-hero-contest-name { color: #f3f5f8; }
+.sc-hero-contest-name { color: #f3f5f8; font: 400 clamp(14px, 1.35vw, 17px)/1.1 var(--font-pixel); letter-spacing: -0.02em; }
 .sc-hero-contest-entry { color: var(--lime); }
 .sc-hero-sub { max-width: 36ch; margin: 22px 0 28px; color: var(--ink-soft); font-size: clamp(17px, 1.45vw, 20px); line-height: 1.48; }
 .sc-hero-actions { display: flex; flex-wrap: wrap; gap: 10px; }
@@ -278,8 +280,8 @@ body:has(.sc) {
 }
 .sc-overview-inner {
   display: grid;
-  grid-template-columns: minmax(0, 0.72fr) minmax(0, 1.28fr);
-  gap: clamp(24px, 3.6vw, 56px);
+  grid-template-columns: clamp(280px, 28vw, 320px) minmax(0, 1fr);
+  gap: clamp(24px, 3.2vw, 56px);
   align-items: center;
 }
 .sc-overview-art {
@@ -1247,6 +1249,7 @@ body:has(.sc) {
     --log-width: 78%;
     --log-height: 21%;
   }
+  .sc .sc-brand { font-size: 15px; }
   .sc-hero-inner, .sc-overview-inner, .sc-lab-grid, .sc-lab-out, .sc-crew-steps { grid-template-columns: minmax(0, 1fr); }
   .sc-overview-inner { gap: 28px; }
   .sc-overview-dan { width: 256px; }
@@ -1275,7 +1278,8 @@ body:has(.sc) {
   .sc-code-legend { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 420px) {
-  .sc .sc-brand, .sc-nav-link { font-size: 12px; }
+  .sc .sc-brand { font-size: 14px; }
+  .sc-nav-link { font-size: 12px; }
   .sc-nav-links { gap: 9px; }
   .sc-hero-actions { grid-template-columns: 1fr; }
   .sc-lr-row { grid-template-columns: minmax(0, 1fr); gap: 2px; }

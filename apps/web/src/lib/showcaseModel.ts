@@ -58,8 +58,8 @@ export const OVERVIEW_COPY = {
   points: [
     {
       num: "01",
-      title: "Kiro reads intent, not keywords",
-      body: "One plain-English shift rule filters agent noise—zero extra API keys.",
+      title: "AI reads intent. Your personal operator.",
+      body: "A Kiro custom agent triages tasks on demand—keeping you focused, noise-free.",
     },
     {
       num: "02",

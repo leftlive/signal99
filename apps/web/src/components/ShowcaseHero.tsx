@@ -127,7 +127,7 @@ export default function ShowcaseHero() {
       <div className="sc-container sc-hero-inner">
         <div className="sc-hero-copy">
           <p className="sc-hero-contest" data-testid="hero-contest">
-            <span className="sc-hero-contest-name">SIGNAL-99</span>
+            <span className="sc-hero-contest-name">SIGNAL<span className="sc-brand-dash">-</span>99</span>
             <span className="sc-hero-contest-entry">Kiroween 2026 entry · Resurrection category</span>
           </p>
           <h1 id="hero-title" className="sc-h1">Hand off the shift. Walk away.</h1>

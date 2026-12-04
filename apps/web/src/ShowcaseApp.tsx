@@ -211,7 +211,7 @@ export default function ShowcaseApp() {
       <a className="sc-skip sc-btn sc-btn--primary" href="#main-content">Skip to content</a>
       <nav className="sc-nav" aria-label="Primary">
         <div className="sc-container sc-nav-inner">
-          <a className="sc-brand" href="#top">SIGNAL-99</a>
+          <a className="sc-brand" href="#top"><span>SIGNAL<span className="sc-brand-dash">-</span>99</span></a>
           <div className="sc-nav-links">
             {NAV_LINKS.filter(({ href }) => href !== "#compare").map(({ href, label }) => (
               <a key={href} className="sc-nav-link" href={href}>{label}</a>
@@ -310,7 +310,7 @@ export default function ShowcaseApp() {
       </main>
       <footer className="sc-footer">
         <div className="sc-container sc-footer-inner">
-          <a className="sc-brand" href="#top">SIGNAL-99</a>
+          <a className="sc-brand" href="#top"><span>SIGNAL<span className="sc-brand-dash">-</span>99</span></a>
           <a href="https://github.com/leftlive/signal99">GitHub</a>
         </div>
       </footer>
