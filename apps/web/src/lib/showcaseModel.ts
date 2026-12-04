@@ -173,28 +173,28 @@ export const SHOWCASE_STEPS: readonly ShowcaseStepMeta[] = [
   {
     id: 1,
     code: "01",
-    label: "The Flood",
+    label: "On Duty",
     title: "Absorb multi-client noise",
     body: "Kiro CLI, Claude Code, and Codex CLI stream routine logs into the local Exchange. Dan drops chatter into the bin while your D1 pager stays dark.",
   },
   {
     id: 2,
     code: "02",
-    label: "Subagent Triage",
+    label: "Kiro Subagent",
     title: "Reason by intent, not brittle keywords",
     body: "Kiro custom subagent signal99-triage runs in a zero-tool sandbox: it drops fake URGENT style nits, catches irreversible 2.1M-row writes hidden behind 'passed', and lets verified approval hooks through.",
   },
   {
     id: 3,
     code: "03",
-    label: "One Buzz",
+    label: "Walk Away & Buzz",
     title: "One buzz worth returning for",
     body: "Step into full-screen focus. When a real 404 arrives, Dan fires the radio pulse, D1 lights up, Review Card shows the diff, and ACK silences without losing the task.",
   },
   {
     id: 4,
     code: "04",
-    label: "Dead-Line Dan",
+    label: "Direct Dan",
     title: "Tell Dead-Line Dan the shift in plain English",
     body: "Tell Dead-Line Dan how tight the next shift should be. He updates your channel policy without modal approval popups and returns a 3-line brief.",
   },
@@ -211,20 +211,22 @@ export const WINDOWS = {
   ci: { x: 24, y: 546, w: 470, h: 210 },
   exchange: { x: 516, y: 300, w: 976, h: 670 },
   pager: { x: 1240, y: 40, w: 340, h: 254 },
-  operator: { x: 528, y: 40, w: 704, h: 254 },
+  operator: { x: 486, y: 54, w: 698, h: 330 },
   player: { x: 88, y: 184, w: 940, h: 632 },
-  kiro: { x: 24, y: 46, w: 486, h: 410 },
-  review: { x: 1092, y: 306, w: 488, h: 475 },
+  kiro: { x: 244, y: 214, w: 574, h: 438 },
+  review: { x: 624, y: 284, w: 488, h: 475 },
 } as const satisfies Record<string, Rect>;
+
+export const TRIAGE_EXCHANGE = { x: 656, y: 286, scale: 0.9 };
 
 export const FULL_VIEW: Rect = { x: 0, y: 0, w: DESKTOP.w, h: DESKTOP.h };
 
 /** Camera framing per step, in desktop coordinates (16:10 rects for crisp zoom-in). */
 export const CAMERA: Record<StepId, Rect> = {
   1: FULL_VIEW,
-  2: FULL_VIEW,
-  3: { x: 0, y: 42, w: 1248, h: 780 },
-  4: FULL_VIEW,
+  2: { x: 464, y: 42, w: 1056, h: 660 },
+  3: { x: 24, y: 76, w: 1264, h: 790 },
+  4: { x: 220, y: 178, w: 1280, h: 800 },
 };
 
 /** Dynamic per-beat camera framing: zooms in on focus moments, pulls back for reveals. */
@@ -241,10 +243,11 @@ const EX = WINDOWS.exchange;
 const CHASSIS_X = EX.x + 5;
 const CHASSIS_Y = EX.y + TITLEBAR + 7;
 export const ANCHORS = {
-  operator: { x: 880, y: 235 },
-  minimizedExchange: { x: 990, y: 866 },
+  operator: { x: WINDOWS.operator.x + 120, y: WINDOWS.operator.y + 52 },
+  cornerDan: { x: 1165, y: 695 },
   logIn: { x: CHASSIS_X + 160, y: CHASSIS_Y + 108 },
-  dan: { x: CHASSIS_X + 610, y: CHASSIS_Y + 250 },
+  triageDan: { x: 1206, y: 561 },
+  hook: { x: 558, y: 467 },
   antenna: { x: CHASSIS_X + 932 + 22, y: CHASSIS_Y + 39 },
   pager: { x: WINDOWS.pager.x + WINDOWS.pager.w / 2, y: WINDOWS.pager.y + 22 + 70 },
 } as const;
@@ -295,11 +298,11 @@ export type FloodItem = { term: TermId; line: string; slip: string; outcome: "DR
 
 export const FLOOD: readonly FloodItem[] = [
   { term: "ci", line: "lint ... 0 errors, 2 warnings", slip: "lint: 2 warnings", outcome: "DROP" },
+  { term: "auth", line: "nit: rename `tok` in session.ts", slip: "nit: rename tok", outcome: "HOLD", pin: "NIT #18" },
   { term: "auth", line: "indexed 128/128 files", slip: "indexed 128 files", outcome: "DROP" },
   { term: "ci", line: "preview deployed pr-311", slip: "preview pr-311", outcome: "DROP" },
   { term: "migrate", line: "dry run on snapshot ... ok", slip: "dry run ok", outcome: "DROP" },
   { term: "ci", line: "chat #eng: standup moved to 10:15", slip: "#eng standup 10:15", outcome: "DROP" },
-  { term: "auth", line: "nit: rename `tok` in session.ts", slip: "nit: rename tok", outcome: "HOLD", pin: "NIT #18" },
   { term: "ci", line: "cache restored (212 MB)", slip: "cache restored", outcome: "DROP" },
   { term: "migrate", line: "lint sql ... ok", slip: "lint sql ok", outcome: "DROP" },
   { term: "ci", line: "POST /hook issue_comment #311", slip: "comment #311", outcome: "DROP" },
@@ -340,13 +343,13 @@ export const ACT2_TRIAGE_CASES: readonly TriageCase[] = [
     verdict: "404 PASS",
     code: "404",
     reasoning: "Reads risk: no error word, irreversible 2.1M-row write",
-    pagerText: "REWRITE 2.1M EMAILS: CONFIRM",
+    pagerText: "PROD REWRITE 2.1M EMAILS APPROVE Y/N",
   },
   {
     id: "perm",
     term: "ci",
     client: "codex-cli",
-    event: "Codex permission request: run migration script",
+    event: "Codex · Allow shell? [y/N]",
     slip: "Allow shell? [y/N]",
     route: "404 HOOK",
     verdict: "404 PASS",

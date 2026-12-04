@@ -63,7 +63,6 @@ export interface SceneState {
   decision: Decision;
   walkPages: WalkPage[];
   review?: "404" | "200";
-  reviewed?: boolean;
   show: Visible;
   kiro: KiroLine[];
   shiftPos: number;
@@ -116,7 +115,7 @@ export function initialScene(step: StepId): SceneState {
     },
     log: isAct4
       ? [
-          { id: nextId(), source: "codex-cli", text: "CI heartbeat green", tag: "DROP", outcome: "DROP", pending: false, at: clock() },
+          { id: nextId(), source: "codex-cli", text: "build web ok (4.1s)", tag: "DROP", outcome: "DROP", pending: false, at: clock() },
           { id: nextId(), source: "kiro-cli", text: "lint: 2 style warnings", tag: "DROP", outcome: "DROP", pending: false, at: clock() },
           { id: nextId(), source: "slack", text: "#eng standup 10:15", tag: "DROP", outcome: "DROP", pending: false, at: clock() },
         ]
@@ -144,6 +143,23 @@ export function initialScene(step: StepId): SceneState {
     kiro: [],
     shiftPos: isAct4 ? 1 : 0,
     workers: { auth: "run", migrate: "run", ci: "run" },
+  };
+}
+
+export function acknowledgeWalkPage(scene: SceneState): SceneState {
+  const [page, ...remaining] = scene.walkPages;
+  if (page?.state !== "ringing") return scene;
+  const card = REVIEW_CARDS[page.code];
+  const label = page.code === "404" ? "404 MIGRATION" : card.telegram;
+  return {
+    ...scene,
+    dim: false,
+    pulse: undefined,
+    walkPages: [{ ...page, state: "acked" }, ...remaining],
+    pins: [
+      scriptedPin(label, card.summary, "ACKED · waiting on your call"),
+      ...scene.pins.filter((pin) => pin.id !== label),
+    ].slice(0, 5),
   };
 }
 
@@ -371,13 +387,13 @@ export async function triageLoop(ctx: Ctx) {
   const c1 = ACT2_TRIAGE_CASES[0];
   ctx.print(c1.term, c1.event, "warn");
   const r1 = ctx.beginDan(c1.slip);
-  ctx.set({ triageHighlight: "nit" });
+  ctx.set({ triageHighlight: "nit", decision: { badge: "LISTENING", tone: "neutral", text: "Fake urgency enters signal99-triage", mode: "SUBAGENT" } });
   await ctx.transfer("prompt", termAnchor(c1.term), ANCHORS.operator, c1.slip);
   ctx.set({ triageReasoning: 1 });
   await ctx.wait(520);
   ctx.set({ triageStep: 1 });
   await ctx.wait(420);
-  await ctx.transfer("handoff", ANCHORS.operator, ANCHORS.dan, "DROP · trivial style nit");
+  await ctx.transfer("handoff", ANCHORS.operator, ANCHORS.triageDan, "DROP · trivial style nit");
   await ctx.resolveDan(r1, "drop");
   ctx.set((s) => ({
     binned: s.binned + 1,
@@ -391,13 +407,13 @@ export async function triageLoop(ctx: Ctx) {
   const c2Telegram = telegramLine("404", c2.pagerText ?? "");
   ctx.ask(c2.term, c2.event);
   const r2 = ctx.beginDan(c2.slip);
-  ctx.set({ triageHighlight: "mig" });
+  ctx.set({ triageHighlight: "mig", decision: { badge: "LISTENING", tone: "neutral", text: "Production rewrite enters signal99-triage", mode: "SUBAGENT" } });
   await ctx.transfer("prompt", termAnchor(c2.term), ANCHORS.operator, c2.slip);
   ctx.set({ triageReasoning: 2 });
   await ctx.wait(560);
   ctx.set({ triageStep: 2 });
   await ctx.wait(460);
-  await ctx.transfer("handoff", ANCHORS.operator, ANCHORS.dan, c2Telegram);
+  await ctx.transfer("handoff", ANCHORS.operator, ANCHORS.triageDan, c2Telegram);
   await ctx.resolveDan(r2, "blocked404");
   ctx.set((s) => ({
     decision: { badge: "404 PASS", tone: "404", text: c2Telegram, mode: "SUBAGENT" },
@@ -405,17 +421,17 @@ export async function triageLoop(ctx: Ctx) {
   }));
   await ctx.wait(1050);
 
-  // Beat 3: Codex permission request -> verified 404 approval hook pass (hold pose)
+  // Beat 3: The verified hook sends its decision straight to Dan.
   const c3 = ACT2_TRIAGE_CASES[2];
   ctx.ask(c3.term, c3.event);
   const r3 = ctx.beginDan(c3.slip);
-  ctx.set({ triageHighlight: "perm" });
-  await ctx.transfer("prompt", termAnchor(c3.term), ANCHORS.operator, c3.slip);
+  ctx.set({ triageHighlight: "perm", decision: { badge: "LISTENING", tone: "neutral", text: "Verified Codex shell approval received", mode: "HOOK" } });
+  await ctx.transfer("prompt", termAnchor(c3.term), ANCHORS.hook, c3.slip);
   ctx.set({ triageReasoning: 3 });
   await ctx.wait(480);
   ctx.set({ triageStep: 3 });
   await ctx.wait(420);
-  await ctx.transfer("handoff", ANCHORS.operator, ANCHORS.dan, "404 · Approval hook pass");
+  await ctx.transfer("handoff", ANCHORS.hook, ANCHORS.triageDan, "404 HOOK · Direct to Dan");
   await ctx.resolveDan(r3, "blocked404", true);
   ctx.set((s) => ({
     decision: { badge: "404 PASS", tone: "404", text: "Codex permission request · verified 404 hook", mode: "HOOK" },
@@ -426,17 +442,18 @@ export async function triageLoop(ctx: Ctx) {
 /** Act 03: Full-screen break focus -> corner Dan wakes -> 404 D1 buzz -> Review Card & ACK pin. */
 export async function buzzLoop(ctx: Ctx) {
   ctx.ask("migrate", "Rewrite 2.1M users.email rows to citext? (y/n)");
-  ctx.set({ decision: { badge: "404 PASS", tone: "404", text: "Migration approval pending", mode: "PAGE" } });
   await ctx.wait(420);
   ctx.set({ minimized: true });
-  await ctx.wait(1800);
+  await ctx.wait(1100);
   const wake = ctx.beginDan("404 MIGRATION");
+  await ctx.wait(1600);
   await ctx.resolveDan(wake, "blocked404", true);
+  ctx.set({ decision: { badge: "404 PASS", tone: "404", text: "Migration approval pending", mode: "PAGE" } });
   await ctx.page("404");
 }
 
 /** Act 04: Tell Dead-Line Dan the shift in plain English -> direct shift change (no modal popups) + 3-line brief. */
-export async function dinCommandLoop(ctx: Ctx, reduced: boolean) {
+export async function dinCommandLoop(ctx: Ctx, reduced: () => boolean) {
   await ctx.wait(320);
   for (const line of DIN_CHAT_SCRIPT) {
     const id = nextId();
@@ -444,7 +461,7 @@ export async function dinCommandLoop(ctx: Ctx, reduced: boolean) {
     ctx.set((s) => ({
       kiro: [...s.kiro, { id, text: line.text, tone: line.tone, busy }],
     }));
-    await ctx.wait(reduced ? 300 : line.tone === "user" ? 1000 : 850);
+    await ctx.wait(reduced() ? 300 : line.tone === "user" ? 1000 : 850);
     if (busy) {
       ctx.set((s) => ({
         kiro: s.kiro.map((k) => (k.id === id ? { ...k, busy: false } : k)),
@@ -456,11 +473,11 @@ export async function dinCommandLoop(ctx: Ctx, reduced: boolean) {
         decision: { badge: "DEEP ACTIVE", tone: "200", text: "Only 911 outages & 404 approvals active", mode: "DEAD-LINE DAN" },
       });
     }
-    await ctx.wait(reduced ? 220 : 420);
+    await ctx.wait(reduced() ? 220 : 420);
   }
 }
 
-export function scriptFor(step: StepId, reduced: boolean): (ctx: Ctx) => Promise<void> {
+export function scriptFor(step: StepId, reduced: () => boolean): (ctx: Ctx) => Promise<void> {
   switch (step) {
     case 1:
       return floodLoop;

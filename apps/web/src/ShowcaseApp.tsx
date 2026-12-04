@@ -1,33 +1,28 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import ShowcaseDesktop, { cameraTransform, MenuBar } from "./components/ShowcaseDesktop";
+import ShowcaseDesktop, { cameraTransform, Callout, CompactSceneDetails, MenuBar } from "./components/ShowcaseDesktop";
 import ShowcaseHero from "./components/ShowcaseHero";
 import ShowcaseStrategyLab from "./components/ShowcaseStrategyLab";
 import ShowcaseSystemInstall from "./components/ShowcaseSystemInstall";
 import { idleStage, startDan } from "./lib/danMotion";
 import { resolveShowcaseChannel } from "./lib/showcaseChannel";
+import { stageGuide } from "./lib/showcaseGuide";
 import {
   DESKTOP,
   NAV_LINKS,
   REVIEW_CARDS,
+  SHOWCASE_STEPS,
   resolveCamera,
   type StepId,
 } from "./lib/showcaseModel";
 import {
   Cancelled,
+  acknowledgeWalkPage,
   createCtx,
   initialScene,
   scriptFor,
-  scriptedPin,
   type SceneState,
 } from "./lib/showcaseScene";
 import "./showcase.css";
-
-const acts = [
-  { label: "Noise", caption: "Dan bins routine updates while three agents keep working." },
-  { label: "Triage", caption: "Subagent reads intent, not keywords." },
-  { label: "Page & ACK", caption: "A migration pages you. ACK silences the buzz and keeps it pending." },
-  { label: "Handoff", caption: "Tell Dead-Line Dan the new shift rules in plain English." },
-] as const;
 
 /** Scroll-pinned acts need the nav height, and a viewport tall enough to hold the stage. */
 const NAV_H = 60;
@@ -46,21 +41,10 @@ function useMedia(query: string): boolean {
   return matches;
 }
 
-function usePrefersReducedMotion(): boolean {
-  const [reduced, setReduced] = useState(() => matchMedia("(prefers-reduced-motion: reduce)").matches);
-  useEffect(() => {
-    const mq = matchMedia("(prefers-reduced-motion: reduce)");
-    const on = () => setReduced(mq.matches);
-    mq.addEventListener("change", on);
-    return () => mq.removeEventListener("change", on);
-  }, []);
-  return reduced;
-}
-
 export default function ShowcaseApp() {
   const channel = useMemo(() => resolveShowcaseChannel(location.search), []);
-  const reduced = usePrefersReducedMotion();
-  const tallEnough = useMedia("(min-height: 560px)");
+  const reduced = useMedia("(prefers-reduced-motion: reduce)");
+  const tallEnough = useMedia("(min-width: 781px) and (min-height: 560px), (max-width: 780px) and (min-height: 760px)");
   // Reduced motion and short windows keep the act tabs but drop scroll-driven stepping.
   const pinned = !reduced && tallEnough;
 
@@ -74,8 +58,11 @@ export default function ShowcaseApp() {
 
   const sceneRef = useRef(scene);
   sceneRef.current = scene;
+  const savedWalkAway = useRef<SceneState | null>(null);
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
+  const reducedRef = useRef(reduced);
+  reducedRef.current = reduced;
 
   const motion = useRef<ReturnType<typeof startDan> | null>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -156,9 +143,9 @@ export default function ShowcaseApp() {
 
   // Run the timeline for the active Walkthrough Act.
   useLayoutEffect(() => {
-    const fresh = initialScene(step);
-    setScene(fresh);
-    if (!started) return;
+    const saved = step === 3 ? savedWalkAway.current : null;
+    setScene(saved ?? initialScene(step));
+    if (!started || saved) return;
     const { ctx, cancel } = createCtx({
       update: (fn) => setScene((s) => fn(s)),
       get: () => sceneRef.current,
@@ -166,7 +153,7 @@ export default function ShowcaseApp() {
       resolveDan: (id, action, hold) => motion.current?.resolve(id, action, hold) ?? Promise.resolve(false),
       isPaused: () => pausedRef.current,
     });
-    const script = scriptFor(step, reduced);
+    const script = scriptFor(step, () => reducedRef.current);
     script(ctx).catch((err) => {
       if (!(err instanceof Cancelled)) console.warn(err);
     });
@@ -174,11 +161,18 @@ export default function ShowcaseApp() {
       cancel();
       motion.current?.reset();
     };
-  }, [step, reduced, replay, started]);
+  }, [step, replay, started]);
+
+  useLayoutEffect(() => {
+    if (step === 3 && scene.walkPages.length > 0) {
+      savedWalkAway.current = { ...scene, review: undefined, pulse: undefined };
+    }
+  }, [step, scene]);
 
   const frameSize = { w: frameWidth, h: frameWidth * DESKTOP.h / DESKTOP.w };
   const compactScene = frameWidth < 740;
   const camera = resolveCamera(step, scene);
+  const guide = stageGuide(step, scene, dan);
   const cameraKey = `${camera.x},${camera.y},${camera.w},${camera.h}`;
   const frameKey = `${frameSize.w}x${frameSize.h}`;
   if (prevFrameKey.current && prevFrameKey.current !== frameKey) {
@@ -190,17 +184,15 @@ export default function ShowcaseApp() {
   prevFrameKey.current = frameKey;
   const animateCamera = !reduced && performance.now() < camAnimUntil.current;
 
-  const openReview = () => setScene((s) => ({ ...s, review: s.walkPages[0]?.code, reviewed: !!s.walkPages[0] }));
-  const closeReview = () => setScene((s) => ({ ...s, review: undefined }));
+  const openReview = () => setScene((s) => ({ ...s, review: s.walkPages[0]?.code }));
+  const closeReview = () => {
+    if (!compactScene) viewportRef.current?.querySelector<HTMLElement>(".dk-clickable")?.focus({ preventScroll: true });
+    setScene((s) => ({ ...s, review: undefined }));
+  };
   const ackWalkthroughPager = () => {
-    setScene((s) => ({
-      ...s,
-      walkPages: s.walkPages.map((p, i) => (i === 0 ? { ...p, state: "acked" as const } : p)),
-      pins: [
-        scriptedPin("404 MIGRATION", REVIEW_CARDS["404"].summary, "ACKED · waiting on your call"),
-        ...s.pins.filter((p) => p.id !== "404 MIGRATION"),
-      ].slice(0, 5),
-    }));
+    if (sceneRef.current.walkPages[0]?.state !== "ringing") return;
+    motion.current?.reset();
+    setScene(acknowledgeWalkPage);
   };
 
   const currentPage = scene.walkPages[0];
@@ -241,23 +233,27 @@ export default function ShowcaseApp() {
                 <button type="button" className="pg-ctrl-btn" aria-pressed={paused} onClick={() => setPaused((value) => !value)} data-testid="walkthrough-pause">
                   {paused ? "Resume" : "Pause"}
                 </button>
-                <button type="button" className="pg-ctrl-btn" onClick={() => { setPaused(false); setReplay((value) => value + 1); }} data-testid="walkthrough-replay">
+                <button type="button" className="pg-ctrl-btn" onClick={() => {
+                  if (step === 3) savedWalkAway.current = null;
+                  setPaused(false);
+                  setReplay((value) => value + 1);
+                }} data-testid="walkthrough-replay">
                   Replay
                 </button>
               </div>
             </div>
             <ol className="pg-stepper" aria-label="Walkthrough acts">
-              {acts.map(({ label }, index) => (
-                <li key={label}>
-                  <button type="button" aria-current={step === index + 1 ? "step" : undefined} onClick={() => goToStep((index + 1) as StepId)} data-testid={`step-dot-${index + 1}`}>
+              {SHOWCASE_STEPS.map(({ id, label }) => (
+                <li key={id}>
+                  <button type="button" aria-current={step === id ? "step" : undefined} onClick={() => goToStep(id)} data-testid={`step-dot-${id}`}>
                     {label}
                   </button>
                 </li>
               ))}
             </ol>
             <div className="dk-screen" data-testid="desktop-frame">
+              <MenuBar step={step} scene={scene} />
               <div className="dk-viewport" ref={viewportRef}>
-                <MenuBar step={step} scene={scene} />
                 <div
                   className="dk-desktop"
                   data-camera-animate={animateCamera || undefined}
@@ -267,6 +263,7 @@ export default function ShowcaseApp() {
                     step={step}
                     scene={scene}
                     dan={dan}
+                    guide={guide}
                     reduced={reduced}
                     compact={compactScene}
                     boardEntries={scene.pins}
@@ -277,7 +274,12 @@ export default function ShowcaseApp() {
                 </div>
               </div>
             </div>
-            <p className="dk-act-caption" data-testid="act-caption" aria-live="polite">{acts[step - 1].caption}</p>
+            {compactScene && (
+              <div className="pg-compact-guide">
+                <Callout guide={guide} />
+                <CompactSceneDetails step={step} scene={scene} />
+              </div>
+            )}
             {compactScene && step === 3 && currentPage && (
               <div className="pg-mobile-pager">
                 <button type="button" className="sc-btn sc-btn--ghost" onClick={review ? closeReview : openReview} aria-expanded={!!review} aria-controls="compact-review">

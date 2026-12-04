@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   isShowcaseRoute,
   resolveShowcaseChannel,
@@ -39,7 +39,9 @@ import {
 } from "../showcaseModel";
 import { DEMO_SCENARIO_IDS, demoExample } from "../showcaseDemo";
 import { sanitizePagerText } from "../../../../server/src/sanitizer";
-import { createCtx, initialScene, type SceneState } from "../showcaseScene";
+import { acknowledgeWalkPage, buzzLoop, createCtx, initialScene, PULSE_MS, type SceneState } from "../showcaseScene";
+import { idleStage } from "../danMotion";
+import { stageGuide } from "../showcaseGuide";
 import { cameraTransform } from "../../components/ShowcaseDesktop";
 
 function memoryStorage(initial: Record<string, string> = {}) {
@@ -87,7 +89,7 @@ describe("showcaseChannel", () => {
 
 describe("showcaseModel compliance, redlines & completeness", () => {
   it("defines 4 walkthrough acts, 3 multi-client terminals, 3 shift detents, and 4 semantic lab scenarios", () => {
-    expect(SHOWCASE_STEPS.map((s) => s.id)).toEqual([1, 2, 3, 4]);
+    expect(SHOWCASE_STEPS.map(({ label }) => label)).toEqual(["On Duty", "Kiro Subagent", "Walk Away & Buzz", "Direct Dan"]);
     expect(NAV_LINKS.map((n) => n.label)).toEqual(["Compare", "Walkthrough", "Strategy Lab", "Install"]);
     expect(Object.values(TERMINALS).map((t) => t.title)).toEqual([
       "kiro-cli — worker-auth",
@@ -105,7 +107,7 @@ describe("showcaseModel compliance, redlines & completeness", () => {
     expect(ACT2_TRIAGE_CASES[0].event).toContain("URGENT!!");
     expect(ACT2_TRIAGE_CASES[1].event).toContain("Dry-run passed");
     expect(ACT2_TRIAGE_CASES[1].code).toBe("404");
-    expect(ACT2_TRIAGE_CASES[1].pagerText).toBe("REWRITE 2.1M EMAILS: CONFIRM");
+    expect(telegramLine("404", ACT2_TRIAGE_CASES[1].pagerText!)).toHaveLength(40);
     expect(FLOOD.filter((f) => f.outcome === "DROP").length).toBeGreaterThan(FLOOD.length / 2);
   });
 
@@ -279,14 +281,68 @@ describe("showcase scene", () => {
     }
   });
 
-  it("fits the full exchange in Acts 2 and 4 and pulls back when Act 3 pages", () => {
-    expect(CAMERA[2]).toEqual(FULL_VIEW);
+  it("frames the reasoning and shift close-ups and pulls back when Act 3 pages", () => {
+    expect(DESKTOP.w / CAMERA[2].w).toBeCloseTo(1.52);
     expect(CAMERA[3].w).toBeLessThan(DESKTOP.w);
     const s3 = initialScene(3);
     expect(resolveCamera(3, s3)).toEqual(CAMERA[3]);
     expect(resolveCamera(3, { ...s3, pulse: { id: 1, code: "404" } })).toEqual(FULL_VIEW);
     const s4 = initialScene(4);
-    expect(resolveCamera(4, s4)).toEqual(FULL_VIEW);
+    expect(DESKTOP.w / resolveCamera(4, s4).w).toBe(1.25);
+  });
+
+  it("switches the guide on the same beats as the visible verdict and shift detent", () => {
+    const triage = initialScene(2);
+    expect(stageGuide(2, { ...triage, triageHighlight: "mig", triageStep: 1 }, idleStage).headline).toBe("A clean dry run");
+    for (const [index, [id, headline]] of [
+      ["nit", "Style nit · DROP"],
+      ["mig", "Production rewrite · 404 PASS"],
+      ["perm", "Verified approval · 404 HOOK"],
+    ].entries()) {
+      const guide = stageGuide(2, { ...triage, triageHighlight: id as "nit" | "mig" | "perm", triageStep: index + 1 }, idleStage);
+      expect(guide.headline).toBe(headline);
+    }
+    const shift = initialScene(4);
+    expect(stageGuide(4, shift, idleStage).highlight).toBeUndefined();
+    expect(stageGuide(4, { ...shift, shiftPos: 0 }, idleStage).headline).toBe("Shift switched to DEEP · zero approval popups");
+  });
+
+  it("waits for the matching Dan result before paging and retains an immediate ACK", async () => {
+    vi.useFakeTimers();
+    try {
+      let state = initialScene(3);
+      const beginDan = vi.fn();
+      let showResult!: (started: boolean) => void;
+      const resolveDan = vi.fn(() => new Promise<boolean>((resolve) => { showResult = resolve; }));
+      const { ctx, cancel } = createCtx({
+        update: (fn) => (state = fn(state)),
+        get: () => state,
+        beginDan,
+        resolveDan,
+        isPaused: () => false,
+      });
+      const finished = buzzLoop(ctx);
+      await vi.advanceTimersByTimeAsync(1520);
+      expect(state.minimized).toBe(true);
+      expect(resolveDan).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(resolveDan).toHaveBeenCalledWith(beginDan.mock.calls[0][0].id, "blocked404", true);
+      expect(state.pulse).toBeUndefined();
+      showResult(true);
+      await vi.advanceTimersByTimeAsync(PULSE_MS);
+      const page = state.walkPages[0];
+      expect(page.state).toBe("ringing");
+      state = acknowledgeWalkPage(state);
+      expect(acknowledgeWalkPage(state)).toBe(state);
+      expect(stageGuide(3, state, idleStage).headline).toBe("Silenced, pinned on Dan's board");
+      await vi.runAllTimersAsync();
+      await finished;
+      expect(state.walkPages).toEqual([{ ...page, state: "acked" }]);
+      expect(state.pins.filter(({ id }) => id === "404 MIGRATION")).toHaveLength(1);
+      cancel();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("a prompt marks terminal waiting, and cancel stops updates", async () => {

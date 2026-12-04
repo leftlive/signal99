@@ -10,12 +10,15 @@ import {
   REVIEW_CARDS,
   SHIFT_STRATEGIES,
   TERMINALS,
+  TRIAGE_EXCHANGE,
   WINDOWS,
   telegramLine,
   type Rect,
   type StepId,
   type TermId,
+  type TriageCase,
 } from "../lib/showcaseModel";
+import type { StageGuide } from "../lib/showcaseGuide";
 import type { Code, Point, SceneState, Slip, WalkPage } from "../lib/showcaseScene";
 import { PULSE_MS } from "../lib/showcaseScene";
 
@@ -23,6 +26,7 @@ type Props = {
   step: StepId;
   scene: SceneState;
   dan: DanStage;
+  guide: StageGuide;
   reduced: boolean;
   boardEntries: BoardEntry[];
   compact: boolean;
@@ -208,7 +212,8 @@ function PagerReplica({ pages, onOpen, onAck }: { pages: WalkPage[]; onOpen?: ()
           <span className="rx-btn ev off" aria-hidden="true">NO EVIDENCE</span>
         )
       }
-      actions={{ ack: ringing ? onAck : undefined }}
+      actions={{ ack: cur ? onAck : undefined }}
+      inactiveAck={cur?.state === "acked"}
     />
   );
 }
@@ -269,26 +274,42 @@ export function MenuBar({ step, scene }: { step: StepId; scene: SceneState }) {
   );
 }
 
-function LocalBrainTriage({
-  visible,
-  triageStep = 0,
-  triageReasoning = 0,
-  highlight,
-  minimized,
-}: {
-  visible: boolean;
-  triageStep?: number;
-  triageReasoning?: number;
-  highlight?: "nit" | "mig" | "perm";
-  minimized?: boolean;
-}) {
+function TriageRow({ item, index, scene }: { item: TriageCase; index: number; scene: SceneState }) {
+  const decided = (scene.triageStep ?? 0) > index;
+  const reasoningShown = (scene.triageReasoning ?? 0) > index || decided;
+  const active = scene.triageHighlight === item.id;
+  return (
+    <div
+      className="dk-triage-row"
+      data-case={item.id}
+      data-decided={decided || undefined}
+      data-active={active || undefined}
+      data-reasoning={reasoningShown || undefined}
+      data-verdict={item.verdict === "DROP" ? "drop" : "pass"}
+    >
+      <div className="dk-triage-event">
+        <strong>{item.event}</strong>
+        <span className="dk-triage-reason" data-shown={reasoningShown || undefined}>
+          {reasoningShown ? item.reasoning : item.client}
+        </span>
+        {item.code && item.pagerText && decided && (
+          <span className="dk-triage-telegram">{telegramLine(item.code, item.pagerText)}</span>
+        )}
+      </div>
+      <span className="dk-triage-route">{item.route}</span>
+      <span className="dk-triage-verdict">
+        {decided ? item.verdict : reasoningShown ? "CHECKING" : "QUEUED"}
+      </span>
+    </div>
+  );
+}
+
+function LocalBrainTriage({ scene }: { scene: SceneState }) {
   return (
     <Win
       rect={WINDOWS.operator}
       title="Kiro Custom Subagent · signal99-triage (zero-tool sandbox)"
       variant="operator"
-      hidden={!visible}
-      minimized={minimized}
       z={30}
       testId="operator-window"
     >
@@ -298,35 +319,7 @@ function LocalBrainTriage({
           <span>PATH</span>
           <span>VERDICT</span>
         </div>
-        {ACT2_TRIAGE_CASES.map((item, idx) => {
-          const decided = triageStep >= idx + 1;
-          const reasoningShown = triageReasoning >= idx + 1 || decided;
-          const active = highlight === item.id;
-          return (
-            <div
-              key={item.id}
-              className="dk-triage-row"
-              data-decided={decided || undefined}
-              data-active={active || undefined}
-              data-reasoning={reasoningShown || undefined}
-              data-verdict={item.verdict === "DROP" ? "drop" : "pass"}
-            >
-              <div className="dk-triage-event">
-                <strong>{item.event}</strong>
-                <span className="dk-triage-reason" data-shown={reasoningShown || undefined}>
-                  {reasoningShown ? item.reasoning : `${item.client} · queued for signal99-triage`}
-                </span>
-                {item.code && item.pagerText && decided && (
-                  <span className="dk-triage-telegram">Telegram: {telegramLine(item.code, item.pagerText)}</span>
-                )}
-              </div>
-              <span className="dk-triage-route">{item.route}</span>
-              <span className="dk-triage-verdict">
-                {decided ? item.verdict : reasoningShown ? "REASONING" : "QUEUED"}
-              </span>
-            </div>
-          );
-        })}
+        {ACT2_TRIAGE_CASES.map((item, index) => <TriageRow key={item.id} item={item} index={index} scene={scene} />)}
       </div>
     </Win>
   );
@@ -386,6 +379,27 @@ function DinChat({ scene }: { scene: SceneState }) {
   );
 }
 
+export function Callout({ guide }: { guide: StageGuide }) {
+  return (
+    <aside className="dk-callout" data-anchor={guide.anchor} data-highlight={guide.highlight || undefined} data-testid="stage-callout">
+      <p className="dk-callout-title" role="status">{guide.headline}</p>
+      <p>{guide.detail}</p>
+    </aside>
+  );
+}
+
+export function CompactSceneDetails({ step, scene }: { step: StepId; scene: SceneState }) {
+  if (step === 2) {
+    const index = ACT2_TRIAGE_CASES.findIndex(({ id }) => id === scene.triageHighlight);
+    const item = ACT2_TRIAGE_CASES[index];
+    if (item) return <TriageRow item={item} index={index} scene={scene} />;
+  }
+  if (step === 4 && scene.kiro[0]) {
+    return <p className="pg-compact-command">{scene.kiro[0].text}</p>;
+  }
+  return null;
+}
+
 /**
  * The TX-01 exchange instrument. On the walkthrough desktop it is absolutely positioned;
  * with `docked` it flows in place so the Strategy Lab can scale the same component.
@@ -415,10 +429,13 @@ export function Exchange({
   const lamp = (state: "run" | "wait") => (state === "run" ? "green" : "amber");
   const detentPos = Math.min(SHIFT_STRATEGIES.length - 1, scene.shiftPos);
   const detents = SHIFT_STRATEGIES;
+  const position = step === 2
+    ? { left: TRIAGE_EXCHANGE.x, top: TRIAGE_EXCHANGE.y, transform: `scale(${TRIAGE_EXCHANGE.scale})`, transformOrigin: "top left" }
+    : { left: WINDOWS.exchange.x + 5, top: WINDOWS.exchange.y + 37 };
   return (
     <div
       className={`v4 dk-v4 dk-hardware dk-hardware--exchange${docked ? " dk-hardware--docked" : ""}`}
-      style={docked ? undefined : { left: WINDOWS.exchange.x + 5, top: WINDOWS.exchange.y + 37, zIndex: 20 }}
+      style={docked ? undefined : { ...position, zIndex: 20 }}
       data-hidden={hidden}
       aria-hidden={hidden || scene.minimized || undefined}
       inert={hidden || scene.minimized || undefined}
@@ -545,7 +562,7 @@ export function Exchange({
               </span>
             </div>
           </div>
-          {!docked && <div className="hw-module">
+          {!docked && <div className="hw-module dk-shift-module" data-shift-changed={step === 4 && detentPos === 0 || undefined}>
             <div className="hw-mod-label">
               <span>SHIFT</span>
               <span className="hw-mod-meta">POS {detentPos + 1}</span>
@@ -587,14 +604,14 @@ export function cameraTransform(rect: Rect, fw: number, fh: number): string {
   return `translate(${tx.toFixed(1)}px, ${ty.toFixed(1)}px) scale(${s.toFixed(4)})`;
 }
 
-export default function ShowcaseDesktop({ step, scene, dan, reduced, boardEntries, compact, onPagerOpen, onPagerAck, onReviewClose }: Props) {
+export default function ShowcaseDesktop({ step, scene, dan, guide, reduced, boardEntries, compact, onPagerOpen, onPagerAck, onReviewClose }: Props) {
   const show = scene.show;
   const pagedCode = scene.walkPages[0]?.state === "ringing" ? scene.walkPages[0].code : undefined;
   return (
     <div
       className="dk-desktop-inner"
       data-dim={scene.dim}
-      data-focus={step === 2 ? (scene.triageHighlight ?? "matrix") : undefined}
+      data-act={step}
       data-minimized={step === 3 && !!scene.minimized}
     >
       <div className="dk-wallpaper" aria-hidden="true" />
@@ -606,17 +623,11 @@ export default function ShowcaseDesktop({ step, scene, dan, reduced, boardEntrie
         </>
       )}
       <Exchange step={step} scene={scene} dan={dan} hidden={!show.exchange} boardEntries={boardEntries} />
-      <LocalBrainTriage
-        visible={step === 2}
-        triageStep={scene.triageStep}
-        triageReasoning={scene.triageReasoning}
-        highlight={scene.triageHighlight}
-        minimized={scene.minimized}
-      />
+      {step === 2 && <LocalBrainTriage scene={scene} />}
       {step === 3 && scene.minimized && <FocusBreakPlayer />}
       {step === 3 && scene.minimized && (
         <div className="dk-corner-pet" data-testid="act3-corner-dan">
-          <div className="dk-corner-pet-ring">
+          <div className="dk-corner-pet-ring" data-dan-action={dan.frame.action} data-dan-phase={dan.phase} data-dan-call={dan.call?.id}>
             <DanSprite frame={dan.frame} />
             <img className="dk-corner-pet-board" src={asset("blank-chalkboard.png")} alt="" draggable={false} />
           </div>
@@ -627,6 +638,7 @@ export default function ShowcaseDesktop({ step, scene, dan, reduced, boardEntrie
       )}
       <Review code={scene.review} onClose={compact ? undefined : onReviewClose} />
       <DinChat scene={scene} />
+      {!compact && <Callout guide={guide} />}
       <div className="dk-dim" aria-hidden="true" />
       <section
         className="dk-hardware dk-hardware--pager"
@@ -649,7 +661,7 @@ export default function ShowcaseDesktop({ step, scene, dan, reduced, boardEntrie
           id={scene.pulse.id}
           code={scene.pulse.code}
           reduced={reduced}
-          from={scene.minimized ? ANCHORS.minimizedExchange : ANCHORS.antenna}
+          from={scene.minimized ? ANCHORS.cornerDan : ANCHORS.antenna}
         />
       )}
     </div>

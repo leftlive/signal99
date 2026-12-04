@@ -29,10 +29,11 @@ type Props = {
   pending: ReactNode;
   evidence?: ReactNode;
   actions?: Partial<Record<Key, () => void>>;
+  inactiveAck?: boolean;
 };
 
 export default function PagerD1({
-  shell, lcd, mode = "off", ringing, link, operator, text, state, position, pending, evidence, actions,
+  shell, lcd, mode = "off", ringing, link, operator, text, state, position, pending, evidence, actions, inactiveAck,
 }: Props) {
   return (
     <div className="rx-fit">
@@ -56,7 +57,9 @@ export default function PagerD1({
         </div>
         {keys.map(([key, name, label]) => (
           <button key={key} type="button" className={`rx-btn ${key === "prev" || key === "next" ? "sm" : "key"}`}
-            data-key={key} data-testid={key} aria-label={label} onClick={actions?.[key]} disabled={!actions?.[key]}>
+            data-key={key} data-testid={key} aria-label={label}
+            onClick={key === "ack" && inactiveAck ? undefined : actions?.[key]}
+            aria-disabled={key === "ack" && inactiveAck || undefined} disabled={!actions?.[key]}>
             {name}
           </button>
         ))}
