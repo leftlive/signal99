@@ -4,7 +4,7 @@ import { preloadDanSprites } from "./danSprites";
 
 export { createDanPlayer, idleStage, type DanAction, type DanFrame, type DanResult, type DanStage } from "./danPlayer";
 export type { DanCall } from "./danPlayer";
-export const asset = (name: string) => `/assets/v3/${name}`;
+export { danAsset as asset } from "./danSprites";
 export const actions = (Object.keys(motion.animations) as DanAction[]).filter((action) => action !== "sleep");
 const resultLabel: Record<DanResult, string> = {
   drop: "Discarded", held: "Queued", continue: "Reply to worker", retry: "Retry reply",
