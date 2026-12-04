@@ -90,6 +90,6 @@
 
 公开的 [Showcase](https://leftlive.github.io/signal99/showcase/) 以纯静态离线演示运行。
 
-## 参与贡献与许可证
+## 许可证
 
-[贡献者构建与打包指南](docs/onboarding-contributors.md) · [审批 Hook 指南](docs/dev-hooks.md) · [MIT 许可证](LICENSE)
+[MIT 许可证](LICENSE)

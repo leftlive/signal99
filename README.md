@@ -90,6 +90,6 @@ Your local Exchange stores events, shift rules, and receipts on loopback (`127.0
 
 The public [Showcase](https://leftlive.github.io/signal99/showcase/) runs as a static offline demo.
 
-## Contributing & License
+## License
 
-[Contributor Build & Packaging Guide](docs/onboarding-contributors.md) · [Approval Hooks Guide](docs/dev-hooks.md) · [MIT License](LICENSE)
+[MIT License](LICENSE)
