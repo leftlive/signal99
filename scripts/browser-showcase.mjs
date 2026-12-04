@@ -168,7 +168,7 @@ async function checkLayout(page, width, height) {
       contest: contest.innerText,
       contestVisible: contestBox.top >= 0 && contestBox.bottom <= heading.top && contestBox.right <= innerWidth,
       heroVisible: heading.top >= 0 && send.bottom <= innerHeight && pager.bottom <= innerHeight,
-      heroOnly: rect(".pg-story").top >= innerHeight - 1,
+      heroOnly: rect("#overview").top >= innerHeight - 1 && rect(".pg-story").top >= innerHeight - 1,
       pagerW: Math.round(pager.width),
       overflowControls: visibleControls.filter((element) => {
         const bounds = element.getBoundingClientRect();
@@ -176,7 +176,7 @@ async function checkLayout(page, width, height) {
       }).map((element) => element.textContent),
     };
   });
-  assert.deepEqual(geometry.sections, ["top", "walkthrough", "strategy-lab", "install"]);
+  assert.deepEqual(geometry.sections, ["top", "overview", "walkthrough", "strategy-lab", "install"]);
   assert.equal(geometry.language, "en");
   assert.ok(geometry.subtitle.split(/\s+/).length <= 22, `Subtitle too long: ${geometry.subtitle}`);
   assert.match(geometry.subtitle, /only when a human decision is needed/);
@@ -189,7 +189,7 @@ async function checkLayout(page, width, height) {
   assert.ok(geometry.pagerW >= (width < 760 ? 300 : 480), `D1 width at ${width}: ${geometry.pagerW}`);
   assert.equal(geometry.pageWidth, width);
   assert.deepEqual(geometry.overflowControls, []);
-  assert.equal(geometry.wraps.length, 5);
+  assert.equal(geometry.wraps.length, 6);
   assert.ok(geometry.wraps.every(({ left, right, width: wrapWidth }) =>
     Math.abs(left - geometry.wraps[0].left) < 1 && Math.abs(right - geometry.wraps[0].right) < 1 && wrapWidth <= 1120));
   if (width === 1440) assert.equal(geometry.wraps[0].width, 1120);
@@ -205,6 +205,60 @@ async function checkLayout(page, width, height) {
     assert.equal(geometry.stageRight, geometry.wraps[0].right);
   }
   layoutResults.push({ viewport: `${width}x${height}`, ...geometry.wraps[0], stageWidth: Math.round(geometry.stageW), pagerWidth: geometry.pagerW, visibleWords: geometry.visibleWords, horizontalOverflow: 0 });
+}
+
+async function checkOverview(page, width) {
+  const overview = page.getByTestId("showcase-overview");
+  await overview.scrollIntoViewIfNeeded();
+  const dan = overview.locator('[data-testid="overview-dan"][data-action="recline"]');
+  await dan.waitFor({ timeout: 5000 });
+  const metrics = await overview.evaluate((section) => {
+    const style = getComputedStyle(section);
+    const art = section.querySelector(".sc-overview-art").getBoundingClientRect();
+    const copy = section.querySelector(".sc-overview-copy").getBoundingClientRect();
+    const canvas = section.querySelector('[data-testid="overview-dan"]');
+    const danBox = canvas.getBoundingClientRect();
+    const ctx = canvas.getContext("2d");
+    const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+    let painted = 0;
+    for (let i = 3; i < data.length; i += 4) if (data[i] > 0) painted++;
+    const cornerAlpha = [
+      data[3],
+      data[(canvas.width - 1) * 4 + 3],
+      data[(canvas.height - 1) * canvas.width * 4 + 3],
+      data[(canvas.height * canvas.width - 1) * 4 + 3],
+    ];
+    const items = [...section.querySelectorAll('[data-testid^="overview-point-"]')].map((el) => el.innerText.trim());
+    return {
+      bg: style.backgroundColor,
+      borderTop: style.borderTopColor,
+      borderBottom: style.borderBottomColor,
+      danWidth: Math.round(danBox.width),
+      danHeight: Math.round(danBox.height),
+      painted,
+      cornerAlpha,
+      sideBySide: art.right <= copy.left + 1,
+      stacked: art.bottom <= copy.top + 1,
+      itemCount: items.length,
+      text: section.innerText,
+    };
+  });
+  assert.equal(metrics.bg, "rgb(0, 0, 0)", `Overview background must be pure black: ${metrics.bg}`);
+  assert.equal(metrics.borderTop, "rgb(24, 27, 32)");
+  assert.equal(metrics.borderBottom, "rgb(24, 27, 32)");
+  assert.ok(metrics.painted > 2000, `Dan sprite not drawn: ${metrics.painted}`);
+  assert.deepEqual(metrics.cornerAlpha, [0, 0, 0, 0], "Dan canvas corners must remain transparent on pure black");
+  assert.equal(metrics.itemCount, 3);
+  assert.doesNotMatch(metrics.text, /\b(zero-tool|subagent|Exchange|TX-01)\b/i);
+  if (width > 760) {
+    assert.equal(metrics.sideBySide, true, `Overview should be side-by-side at ${width}`);
+    assert.ok(metrics.danWidth >= 280 && metrics.danWidth <= 340, `Desktop Dan width out of range: ${metrics.danWidth}`);
+  } else {
+    assert.equal(metrics.stacked, true, `Overview should stack vertically at ${width}`);
+    assert.ok(metrics.danWidth >= 200 && metrics.danWidth <= 320, `Mobile Dan width out of range: ${metrics.danWidth}`);
+  }
+  await assertNoOverflow(page, `overview ${width}`);
+  await shotSection(page, overview, `overview-${width}.png`);
 }
 
 async function testAct(page, act) {
@@ -510,6 +564,8 @@ try {
   const page = await open(origin, 1440, 900);
   await checkLayout(page, 1440, 900);
   await checkHeroLogWall(page);
+  await checkOverview(page, 1440);
+  await page.evaluate(() => window.scrollTo(0, 0));
   const channel = await page.evaluate(() => localStorage.getItem("signal99:showcase:channel:v1"));
   assert.match(channel ?? "", /^judge-[a-z0-9]{6}$/);
   assert.equal(await page.locator(".sc").getAttribute("data-channel"), channel);
@@ -781,6 +837,8 @@ try {
     const narrow = await open(origin, width, height, "reduce");
     await checkLayout(narrow, width, height);
     await checkHeroLogWall(narrow, true);
+    await checkOverview(narrow, width);
+    await narrow.evaluate(() => window.scrollTo(0, 0));
     if (width === 390) await shot(narrow, "01c-hero-390-reduced.png");
     await narrow.getByTestId("hero-pager").getByTestId("ack").click();
     await narrow.getByTestId("hero-pager").getByText("ACKED - PENDING").waitFor();

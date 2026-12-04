@@ -53,6 +53,27 @@ export const HERO_COPY = {
   simCta: "Simulate an incoming page",
 } as const;
 
+export const OVERVIEW_COPY = {
+  eyebrow: "WHAT IT IS",
+  points: [
+    {
+      num: "01",
+      title: "Driven by a Kiro custom agent",
+      body: "Describe what matters in plain English—a dedicated Kiro custom agent reads every incoming event and filters out the noise.",
+    },
+    {
+      num: "02",
+      title: "One-way 1990s desktop pager",
+      body: "Only real outages (911) and human decisions (404) buzz your desktop—one 40-character line, zero chat threads.",
+    },
+    {
+      num: "03",
+      title: "ACK silences the buzz, not the task",
+      body: "Hit ACK to quiet the ring while Dead-Line Dan keeps it pinned until you handle it—using your existing login, zero extra API keys.",
+    },
+  ],
+} as const;
+
 export const NAV_LINKS = [
   { href: "#compare", label: "Compare" },
   { href: "#walkthrough", label: "Walkthrough" },

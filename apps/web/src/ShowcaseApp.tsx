@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import ShowcaseDesktop, { cameraTransform, Callout, CompactSceneDetails, MenuBar } from "./components/ShowcaseDesktop";
 import ShowcaseHero from "./components/ShowcaseHero";
+import ShowcaseOverview from "./components/ShowcaseOverview";
 import ShowcaseStrategyLab from "./components/ShowcaseStrategyLab";
 import ShowcaseSystemInstall from "./components/ShowcaseSystemInstall";
 import { idleStage, startDan } from "./lib/danMotion";
@@ -221,6 +222,7 @@ export default function ShowcaseApp() {
 
       <main id="main-content" tabIndex={-1}>
         <ShowcaseHero />
+        <ShowcaseOverview />
         <section className="pg-story" id="walkthrough" ref={storyRef} aria-labelledby="walkthrough-title" data-testid="walkthrough-section" data-pinned={pinned}>
           <div className="pg-story-pin" ref={pinRef}>
           <div className="sc-container pg-story-inner">

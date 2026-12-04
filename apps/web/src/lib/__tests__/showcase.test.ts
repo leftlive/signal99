@@ -23,6 +23,7 @@ import {
   INSTALL_STEPS_CREW,
   LAB_SCENARIOS,
   NAV_LINKS,
+  OVERVIEW_COPY,
   PRIVACY_STATEMENT,
   PROTOCOL_SPECS,
   REVIEW_CARDS,
@@ -123,6 +124,7 @@ describe("showcaseModel compliance, redlines & completeness", () => {
       TELEGRAM_SPEC,
       INSTALL_PROMPT,
       HERO_COPY,
+      OVERVIEW_COPY,
       NAV_LINKS,
       WALKTHROUGH_LABEL,
       HONEST_DISCLOSURE,
@@ -171,6 +173,10 @@ describe("showcaseModel compliance, redlines & completeness", () => {
     expect(allStrings).toContain("Dead-Line Dan");
     expect(allStrings).not.toMatch(/99\.DIN/i);
     expect(allStrings).toContain("signal99-triage");
+
+    const overviewText = JSON.stringify(OVERVIEW_COPY);
+    expect(OVERVIEW_COPY.points.map((p) => p.num)).toEqual(["01", "02", "03"]);
+    expect(overviewText).not.toMatch(/\b(zero-tool|subagent|Exchange|TX-01)\b/i);
   });
 
   it("shows only telegrams the real agent can produce: a separate code plus 1-36 chars of sanitizer-stable pager text", () => {
