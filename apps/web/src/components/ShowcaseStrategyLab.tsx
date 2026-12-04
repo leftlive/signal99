@@ -159,10 +159,10 @@ export default function ShowcaseStrategyLab({ channel }: { channel: string }) {
 
   const modeLabel = liveResult ? `Live triage · ${clientLabel}` : "Offline demo";
   const agentLabel = !liveResult
-    ? "signal99-triage example (authored, not live)"
+    ? "Authored example, not live triage"
     : clientLabel !== "Kiro"
-      ? `signal99-triage · ${clientLabel} (zero tools)`
-      : "signal99-triage · Kiro custom subagent (zero tools)";
+      ? `Triaged by ${clientLabel}`
+      : "Triaged by a Kiro custom agent";
   const reading = phase === "reading";
   const position = slider >= 0 ? `POS ${slider + 1}` : "CUSTOM";
 
@@ -183,7 +183,7 @@ export default function ShowcaseStrategyLab({ channel }: { channel: string }) {
               <ShowcaseShiftSlider value={slider} onChange={(index) => void selectShift(index)} busy={busy} describedBy="lab-policy" />
             </div>
             <div className="sc-lab-policy" data-reading={reading || undefined}>
-              <p className="sc-lab-policy-label">Active policy · what signal99-triage reads</p>
+              <p className="sc-lab-policy-label">Active shift rules</p>
               <p id="lab-policy" className="sc-lab-policy-text" data-testid="lab-policy">{policy}</p>
             </div>
             <fieldset>

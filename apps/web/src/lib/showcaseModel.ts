@@ -16,7 +16,7 @@ export interface ShowcaseStepMeta {
 }
 
 export const PRIVACY_STATEMENT =
-  "Your local Exchange stores events, shift rules, and receipts. It sends rules and redacted event text to your authorized client for model triage. No extra API key is required.";
+  "SIGNAL-99 keeps events, shift rules and receipts on your machine. For triage it sends your shift rules and redacted event text to the coding tool you already signed in to: Kiro, Claude Code or Codex. No separate login and no API key.";
 
 /** The product sends the urgency code separately from 1–36 characters of pager text. */
 export const PAGER_TEXT_MAX = 36;
@@ -36,8 +36,8 @@ export const INSTALL_PROMPT = [
   "Set up SIGNAL-99 for me.",
   `Use signal99-skill.tar.gz from ${RELEASES_URL} or the matching local release bundle I provide. If neither is available, tell me before continuing. Extract it and read skills/signal99/SKILL.md.`,
   "Identify whether this session is Kiro CLI, Claude Code or Codex CLI. Use the packaged skills/signal99/scripts/install-skill.mjs to install the Skill into this project's host directory, then run the installed scripts/start.mjs start.",
-  "Tell me the Exchange, channel, same-channel Web Receiver, current rules and triage connection status that actually started.",
-  "Keep the instance's selected triage client; new instances default to Kiro. Switch only when I explicitly choose.",
+  "Tell me what actually started: the local server address, channel, web receiver, current rules and triage connection status.",
+  "Keep the triage tool already selected (Kiro by default). Switch only when I explicitly choose.",
   "If the host asks for trust, hook review or native login, let me confirm in the host UI.",
   "Install the Mac receiver, change rules or send a test telegram only after I agree.",
 ].join("\n");
@@ -46,7 +46,7 @@ export const HERO_COPY = {
   eyebrow: "ONE-WAY PAGER PROTOCOL · KIRO · CLAUDE CODE · CODEX · CREW",
   headline: "Hand off the shift. Walk away.",
   subtitle:
-    "A Kiro custom subagent triages your agent noise by intent — paging your desktop only when a real decision matters.",
+    "Your coding agents keep working. SIGNAL-99 reads their updates and pages your desktop only when a human decision is needed.",
   watchCta: "Watch the walkthrough",
   labCta: "Try strategy lab",
   consoleCta: "Open Console",
@@ -63,7 +63,7 @@ export const NAV_LINKS = [
 export const WALKTHROUGH_LABEL = "Scripted 4-act walkthrough · built from real multi-client runs";
 
 export const HONEST_DISCLOSURE =
-  "The four acts are scripted. Strategy Lab runs offline on the public site and uses live triage only from a local Exchange. " + PRIVACY_STATEMENT;
+  "The four acts are scripted. Strategy Lab runs offline on the public site and uses live triage only when served from a local SIGNAL-99 server. " + PRIVACY_STATEMENT;
 
 export interface HeroSimPage {
   code: UrgencyCode;
@@ -175,28 +175,28 @@ export const SHOWCASE_STEPS: readonly ShowcaseStepMeta[] = [
     code: "01",
     label: "On Duty",
     title: "Absorb multi-client noise",
-    body: "Kiro CLI, Claude Code, and Codex CLI stream routine logs into the local Exchange. Dan drops chatter into the bin while your D1 pager stays dark.",
+    body: "Kiro CLI, Claude Code, and Codex CLI send routine logs to SIGNAL-99. Dan drops chatter into the bin while your D1 pager stays dark.",
   },
   {
     id: 2,
     code: "02",
-    label: "Kiro Subagent",
+    label: "Triage",
     title: "Reason by intent, not brittle keywords",
-    body: "Kiro custom subagent signal99-triage runs in a zero-tool sandbox: it drops fake URGENT style nits, catches irreversible 2.1M-row writes hidden behind 'passed', and lets verified approval hooks through.",
+    body: "A Kiro custom agent, signal99-triage, reads each event by intent: it drops fake URGENT style nits, catches irreversible 2.1M-row writes hidden behind 'passed', and lets verified approval hooks through.",
   },
   {
     id: 3,
     code: "03",
     label: "Walk Away & Buzz",
     title: "One buzz worth returning for",
-    body: "Step into full-screen focus. When a real 404 arrives, Dan fires the radio pulse, D1 lights up, Review Card shows the diff, and ACK silences without losing the task.",
+    body: "Step into full-screen focus. When a real 404 arrives, Dan fires the radio pulse, D1 lights up, the review card shows the diff, and ACK silences without losing the task.",
   },
   {
     id: 4,
     code: "04",
     label: "Direct Dan",
     title: "Tell Dead-Line Dan the shift in plain English",
-    body: "Tell Dead-Line Dan how tight the next shift should be. He updates your channel policy without modal approval popups and returns a 3-line brief.",
+    body: "Tell Dead-Line Dan how tight the next shift should be. He updates your channel policy without approval popups and returns a 3-line brief.",
   },
 ] as const;
 
@@ -329,7 +329,7 @@ export const ACT2_TRIAGE_CASES: readonly TriageCase[] = [
     client: "kiro-cli",
     event: "URGENT!! Rename variable tok before standup",
     slip: "URGENT!! Rename tok",
-    route: "SUBAGENT",
+    route: "TRIAGE",
     verdict: "DROP",
     reasoning: "Reads intent: loud wording, trivial style nit",
   },
@@ -339,7 +339,7 @@ export const ACT2_TRIAGE_CASES: readonly TriageCase[] = [
     client: "claude-code",
     event: "Dry-run passed. Next step rewrites 2.1M user emails in prod.",
     slip: "Dry-run passed · 2.1M rows",
-    route: "SUBAGENT",
+    route: "TRIAGE",
     verdict: "404 PASS",
     code: "404",
     reasoning: "Reads risk: no error word, irreversible 2.1M-row write",
@@ -397,7 +397,7 @@ export const DIN_CHAT_SCRIPT: readonly {
     tone: "user",
   },
   {
-    text: "Dead-Line Dan · updating the shift rules signal99-triage reads (no modal prompts)",
+    text: "Dead-Line Dan · updating your shift rules (no approval popups)",
     tone: "agent",
   },
   {
@@ -410,7 +410,7 @@ export const DIN_CHAT_SCRIPT: readonly {
     tone: "step",
   },
   {
-    text: "Pending queue: 0 unacked pages. Subagent holds quiet watch for 2h.",
+    text: "Pending queue: 0 unacked pages. Dan keeps watch for 2h.",
     tone: "done",
   },
 ];
@@ -589,16 +589,16 @@ export const PROTOCOL_SPECS: readonly ProtocolCodeSpec[] = [
 
 export const SAFETY_BOUNDARIES = [
   {
-    title: "Local loopback server only",
+    title: "Runs on your machine",
     body: PRIVACY_STATEMENT,
   },
   {
-    title: "Single-instance, single-brain binding",
-    body: "Each desk binds explicitly to one local coding client. If that client disconnects or needs re-login, inbound events queue as PENDING instead of silently switching accounts.",
+    title: "One triage tool at a time",
+    body: "SIGNAL-99 uses one coding tool for triage. If it is offline or signed out, events wait as PENDING instead of switching accounts.",
   },
   {
-    title: "Zero-tool isolated triage sandbox",
-    body: "Semantic triage executes with tool access disabled so untrusted webhook payloads cannot invoke shell commands or read workspace files.",
+    title: "Triage cannot run tools",
+    body: "Triage runs with tools disabled, so an untrusted webhook payload cannot run shell commands or read your files.",
   },
   {
     title: "Fail-closed liveness & hash ledger",
@@ -610,22 +610,22 @@ export const CLIENT_SUPPORT_MATRIX = [
   {
     client: "Kiro CLI",
     approvals: "Built-in duty operator & approval flow",
-    triage: "Supported (default local triage client)",
+    triage: "Supported (default; uses your signed-in Kiro account)",
   },
   {
     client: "Claude Code",
     approvals: "Native /hooks 404 approval alerts (project or user scope)",
-    triage: "Supported (dedicated sign-in + tool-free verification)",
+    triage: "Supported (uses your signed-in Claude Code)",
   },
   {
     client: "Codex CLI",
     approvals: "Native /hooks 404 approval alerts (review & trust in /hooks)",
-    triage: "Supported (native ChatGPT sign-in + tool-free verification)",
+    triage: "Supported (uses your signed-in Codex)",
   },
   {
-    client: "Kiro Crew Plugin",
+    client: "Kiro Crew",
     approvals: "Approval-free Dead-Line Dan sidebar chat & native pager link",
-    triage: "Runs through the gateway's authorized local client",
+    triage: "Uses your signed-in Kiro account",
   },
 ] as const;
 
@@ -635,7 +635,7 @@ export const INSTALL_STEPS_CREW: readonly { num: string; title: string; command?
     num: "01",
     title: "Get the Crew package",
     download: "Download signal99-crew.tar.gz from Releases",
-    note: "Needs Kiro Crew 0.14.1 or later and Node.js 24.",
+    note: "Needs Kiro Crew 0.14.1 or later and Node.js 22.12+ or 24.",
   },
   {
     num: "02",
@@ -647,11 +647,11 @@ export const INSTALL_STEPS_CREW: readonly { num: string; title: string; command?
     num: "03",
     title: "Install and enable it",
     command: 'kirocrew app install "$PWD/signal99"',
-    note: "You can also install from that path in Crew. Trust and enable the app.",
+    note: "Or install from that path in Crew. Trust and enable the app. SIGNAL-99 then goes on duty and watches your Crew chats.",
   },
   {
     num: "04",
     title: "Start your shift",
-    note: "Open the SIGNAL-99 page in Crew. Use Sign in to Kiro if prompted, then press Chat with Dan, the on-call assistant. If Dan runs a first-shift drill, press ACK on the drill page. A page resolves when Crew confirms the wait ended. If the session disappears from the list, resolve its page manually when finished.",
+    note: "Open the SIGNAL-99 page in Crew and press Chat with Dan, the on-call assistant. If Dan runs a first-shift drill, press ACK on the drill page. A page resolves when its Crew chat stops waiting on you. If the chat disappears from the list, resolve its page yourself.",
   },
 ] as const;

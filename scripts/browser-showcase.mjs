@@ -29,7 +29,7 @@ const external = [];
 const layoutResults = [];
 const actLabels = [];
 
-async function open(base, width, height, reducedMotion = "no-preference", { publicHost = false, search = "" } = {}) {
+async function open(base, width, height, reducedMotion = "no-preference", { publicHost = false, search = "", init = null } = {}) {
   const site = publicHost ? new URL("http://showcase.example.test") : base;
   const context = await browser.newContext({ viewport: { width, height }, reducedMotion, permissions: ["clipboard-read", "clipboard-write"] });
   await context.route("**/*", async (route) => {
@@ -44,6 +44,7 @@ async function open(base, width, height, reducedMotion = "no-preference", { publ
   });
   context.on("weberror", (error) => errors.push(error.error().message));
   const page = await context.newPage();
+  if (init) await page.addInitScript(init);
   page.on("console", (message) => {
     if (message.type() === "error" && !/favicon\.ico$/.test(message.location().url ?? "")) errors.push(message.text());
   });
@@ -134,7 +135,7 @@ async function checkLayout(page, width, height) {
   const geometry = await page.evaluate(() => {
     const rect = (selector) => document.querySelector(selector).getBoundingClientRect();
     const sections = [...document.querySelectorAll(".sc main > section")].map((section) => section.id);
-    const wraps = [...document.querySelectorAll(".sc-container")].map((wrap) => {
+    const wraps = [...document.querySelectorAll(".sc-container:not(.pg-story-inner)")].map((wrap) => {
       const bounds = wrap.getBoundingClientRect();
       return { left: bounds.left, right: bounds.right, width: bounds.width };
     });
@@ -145,13 +146,20 @@ async function checkLayout(page, width, height) {
     const heading = rect(".sc-h1");
     const contest = document.querySelector('[data-testid="hero-contest"]');
     const contestBox = contest.getBoundingClientRect();
-    const send = rect('[data-testid="hero-sim-btn"]');
+    const send = rect('[data-testid="hero-watch-cta"]');
     return {
       sections, wraps, language: document.documentElement.lang,
       stageLeft: rect(".dk-screen").left,
       stageRight: rect(".dk-screen").right,
       pageWidth: document.documentElement.scrollWidth,
       subtitle: document.querySelector(".sc-hero-sub").textContent.trim(),
+      simButtons: document.querySelectorAll('[data-testid="hero-sim-btn"]').length,
+      primaryCta: document.querySelector(".sc-hero-actions .sc-btn--primary")?.textContent.trim(),
+      pinned: document.getElementById("walkthrough").dataset.pinned === "true",
+      stageW: rect(".dk-screen").width,
+      stageH: rect(".dk-screen").height,
+      stageTop: rect(".dk-screen").top,
+      stageBottomChrome: rect(".pg-story-pin").top,
       visibleWords: (() => {
         const count = (el) => (el?.innerText || "").trim().split(/\s+/).filter(Boolean).length;
         const hidden = [...document.querySelectorAll('[data-hidden="true"]')].reduce((sum, el) => sum + count(el), 0);
@@ -171,7 +179,9 @@ async function checkLayout(page, width, height) {
   assert.deepEqual(geometry.sections, ["top", "walkthrough", "strategy-lab", "install"]);
   assert.equal(geometry.language, "en");
   assert.ok(geometry.subtitle.split(/\s+/).length <= 22, `Subtitle too long: ${geometry.subtitle}`);
-  assert.match(geometry.subtitle, /Kiro custom subagent/);
+  assert.match(geometry.subtitle, /only when a human decision is needed/);
+  assert.equal(geometry.simButtons, 0, "The Send a test page button is gone");
+  assert.match(geometry.primaryCta, /^Watch the walkthrough$/);
   assert.match(geometry.contest, /Kiroween 2026 entry/i);
   assert.match(geometry.contest, /Resurrection category/i);
   assert.ok(geometry.contestVisible, `Contest line not above the headline at ${width}: ${JSON.stringify(geometry)}`);
@@ -179,13 +189,22 @@ async function checkLayout(page, width, height) {
   assert.ok(geometry.pagerW >= (width < 760 ? 300 : 480), `D1 width at ${width}: ${geometry.pagerW}`);
   assert.equal(geometry.pageWidth, width);
   assert.deepEqual(geometry.overflowControls, []);
-  assert.equal(geometry.wraps.length, 6);
+  assert.equal(geometry.wraps.length, 5);
   assert.ok(geometry.wraps.every(({ left, right, width: wrapWidth }) =>
     Math.abs(left - geometry.wraps[0].left) < 1 && Math.abs(right - geometry.wraps[0].right) < 1 && wrapWidth <= 1120));
   if (width === 1440) assert.equal(geometry.wraps[0].width, 1120);
-  assert.equal(geometry.stageLeft, geometry.wraps[0].left);
-  assert.equal(geometry.stageRight, geometry.wraps[0].right);
-  layoutResults.push({ viewport: `${width}x${height}`, ...geometry.wraps[0], pagerWidth: geometry.pagerW, visibleWords: geometry.visibleWords, horizontalOverflow: 0 });
+  if (geometry.pinned && width > 760) {
+    // The pinned stage breaks out of the 1120 px container and fills the viewport height.
+    const expected = Math.min(0.96 * width, 1600, (height - 60 - 76) * 1.6);
+    assert.ok(geometry.stageW >= expected - 4, `Pinned stage too small at ${width}x${height}: ${geometry.stageW} < ${expected}`);
+    assert.ok(geometry.stageW <= width * 0.96 + 1 && geometry.stageLeft >= 0 && geometry.stageRight <= width, `Pinned stage cropped at ${width}x${height}: ${JSON.stringify({ l: geometry.stageLeft, r: geometry.stageRight })}`);
+    assert.ok(Math.abs((geometry.stageLeft + geometry.stageRight) / 2 - width / 2) <= 2, `Pinned stage off centre at ${width}x${height}`);
+    if (width >= 1280) assert.ok(geometry.stageW > Math.min(1120, (height - 60 - 140) * 1.6) + 40, `Pinned stage not larger than before at ${width}x${height}: ${geometry.stageW}`);
+  } else {
+    assert.equal(geometry.stageLeft, geometry.wraps[0].left);
+    assert.equal(geometry.stageRight, geometry.wraps[0].right);
+  }
+  layoutResults.push({ viewport: `${width}x${height}`, ...geometry.wraps[0], stageWidth: Math.round(geometry.stageW), pagerWidth: geometry.pagerW, visibleWords: geometry.visibleWords, horizontalOverflow: 0 });
 }
 
 async function testAct(page, act) {
@@ -267,7 +286,7 @@ async function checkOfflineBoundary(page) {
   await page.getByTestId("scenario-human-escalation").click();
   await waitDecision(page, "PASS");
   assert.equal(await page.getByTestId("lab-code").innerText(), "001");
-  assert.match(await page.getByTestId("lab-result").innerText(), /authored, not live/);
+  assert.match(await page.getByTestId("lab-result").innerText(), /Authored example, not live/);
   assert.deepEqual(requests, []);
 }
 
@@ -470,10 +489,10 @@ try {
     await shotSection(online, online.getByTestId("strategy-lab"), "12-lab-live-drop-1440.png");
     await online.getByTestId("scenario-latency-spike").click();
     await waitDecision(online, "PASS");
-    assert.match(await online.getByTestId("lab-result").innerText(), /signal99-triage · Kiro custom subagent/);
+    assert.match(await online.getByTestId("lab-result").innerText(), /Triaged by a Kiro custom agent/);
     assert.match(await online.getByTestId("lab-telegram").innerText(), /^(911|404|200|001) [A-Z0-9 \-/:().]{1,36}$/);
     assert.equal(await online.getByTestId("lab-pager").getAttribute("data-lit"), "true");
-    const receipt = online.getByRole("link", { name: "Open sandbox receipt" });
+    const receipt = online.getByRole("link", { name: "Open receipt" });
     await receipt.waitFor();
     await shotSection(online, online.getByTestId("strategy-lab"), "12-lab-live-pass-1440.png");
     const livePager = online.getByTestId("lab-pager");
@@ -502,31 +521,57 @@ try {
   await page.keyboard.press("Enter");
   assert.equal(await page.locator(":focus").getAttribute("id"), "main-content");
   await page.keyboard.press("Tab");
-  assert.equal(await page.locator(":focus").getAttribute("data-testid"), "hero-sim-btn");
-  await page.keyboard.press("Enter");
+  assert.equal(await page.locator(":focus").getAttribute("data-testid"), "hero-watch-cta");
+  // The log animation ends, then the hero pager rings once by itself.
   const hero = page.getByTestId("hero-pager");
-  await hero.getByText("404 MIGRATION NEEDS YOUR CALL").waitFor();
+  await hero.getByText("404 MIGRATION NEEDS YOUR CALL").waitFor({ timeout: 9000 });
   assert.equal(await page.getByTestId("hero-pager-status").innerText(), "404 ringing · ACK, SNOOZE, or LOG");
   await page.evaluate(() => window.scrollTo(0, 0));
-  await shot(page, "01-hero-1440.png");
-  await page.keyboard.press("Tab");
-  assert.equal(await page.locator(":focus").getAttribute("data-testid"), "hero-watch-cta");
+  await shot(page, "01-hero-1440-ringing.png");
   await page.keyboard.press("Tab");
   assert.equal(await page.locator(":focus").getAttribute("data-testid"), "ack");
   await page.keyboard.press("Enter");
   await hero.getByText("ACKED - PENDING").waitFor();
-  await page.getByTestId("hero-sim-btn").click();
-  assert.equal(await page.getByTestId("hero-pager-status").innerText(), "200 ringing · ACK, SNOOZE, or LOG");
-  await hero.getByTestId("snooze").click();
-  await hero.getByText("SNOOZED", { exact: true }).waitFor();
   await hero.getByTestId("log").click();
-  await hero.getByText("ACKED - PENDING").waitFor();
+  await hero.getByText("NO PENDING PAGES").waitFor();
   assert.equal(await page.locator(".sc-hero .rx-d1").count(), 1);
   await page.getByTestId("hero-log-wall").evaluate(async (wall) => {
     await Promise.all(wall.getAnimations({ subtree: true }).map((animation) => animation.finished));
   });
   await shot(page, "01b-hero-1440-settled.png");
+  {
+    // Fresh load: standby first, then one automatic ring. Sound is deferred to the first click while audio is locked.
+    const fresh = await open(origin, 1440, 900, "no-preference", { init: () => {
+      window.__beeps = 0;
+      const start = OscillatorNode.prototype.start;
+      OscillatorNode.prototype.start = function (...args) { window.__beeps++; return start.apply(this, args); };
+    } });
+    const pager = fresh.getByTestId("hero-pager");
+    await pager.getByText("STANDBY").waitFor();
+    assert.equal(await fresh.getByTestId("hero-sim-btn").count(), 0);
+    assert.equal(await pager.getByTestId("ack").isDisabled(), true);
+    await shot(fresh, "01a-hero-1440-before-ring.png");
+    const started = Date.now();
+    await pager.getByText("404 MIGRATION NEEDS YOUR CALL").waitFor({ timeout: 9000 });
+    assert.ok(Date.now() - started > 2000, "The pager should ring after the log animation, not at once");
+    assert.equal(await pager.getAttribute("data-alert-code"), "404");
+    assert.equal(await pager.getByText("RINGING", { exact: true }).count(), 1);
+    assert.equal(await fresh.evaluate(() => window.__beeps), 0, "No sound before a user gesture");
+    await shot(fresh, "01-hero-1440-ringing-fresh.png");
+    await pager.getByTestId("snooze").click();
+    assert.ok(await fresh.evaluate(() => window.__beeps) >= 1, "First click on the pager plays the owed beep");
+    await pager.getByText("SNOOZED", { exact: true }).waitFor();
+    await pager.getByTestId("log").click();
+    await pager.getByText("NO PENDING PAGES").waitFor();
+    await fresh.waitForTimeout(6000);
+    assert.equal(await pager.getByText("NO PENDING PAGES").count(), 1, "The pager rings only once");
+    await fresh.context().close();
+  }
   const still = await open(origin, 1440, 900, "reduce");
+  {
+    // Reduced motion: the pager lights at once, with no log motion.
+    await still.getByTestId("hero-pager").getByText("404 MIGRATION NEEDS YOUR CALL").waitFor({ timeout: 1500 });
+  }
   await checkHeroLogWall(still, true);
   await shot(still, "01e-hero-1440-reduced.png");
   await still.context().close();
@@ -555,7 +600,7 @@ try {
   assert.match(shells.wallpaper, /rgb\(236, 242, 245\)/);
   await stage.locator(".tx-chassis").waitFor();
   await testAct(page, 2);
-  await stage.getByTestId("operator-window").getByText("Kiro Custom Subagent · signal99-triage (zero-tool sandbox)").waitFor();
+  await stage.getByTestId("operator-window").getByText("Triage · signal99-triage, a Kiro custom agent").waitFor();
   await checkWalkthroughFinish(page, 2, 1440);
   const pause = page.getByTestId("walkthrough-pause");
   await pause.press("Space");
@@ -648,9 +693,9 @@ try {
   await page.getByTestId("shift-detent-deep").click();
   await page.getByTestId("scenario-auth-green").click();
   await waitDecision(page, "DROP");
-  assert.match(await result.innerText(), /authored, not live/);
+  assert.match(await result.innerText(), /Authored example, not live/);
   assert.equal(await result.getByText("Offline demo").count(), 0);
-  assert.equal(await result.getByText("signal99-triage · Kiro custom subagent (zero tools)").count(), 0);
+  assert.equal(await result.getByText("Triaged by a Kiro custom agent").count(), 0);
   assert.deepEqual(offlineWrites, []);
   await assertNoOverflow(page, "lab drop 1440");
   await shotSection(page, lab, "04a-lab-drop-1440.png");
@@ -658,7 +703,7 @@ try {
   await page.getByTestId("scenario-silent-rewrite").click();
   await waitDecision(page, "PASS");
   assert.equal(await result.getByTestId("lab-telegram").innerText(), "404 REWRITE 2.1M EMAILS: CONFIRM");
-  assert.match(await result.innerText(), /signal99-triage example \(authored, not live\)/);
+  assert.match(await result.innerText(), /Authored example, not live triage/);
   // The pager keys still work on the lab D1.
   const labPager = page.getByTestId("lab-pager");
   await labPager.getByTestId("ack").click();
@@ -696,7 +741,7 @@ try {
   assert.deepEqual(installOrder.map((row) => row.buttons), [0, 1, 1]);
   assert.deepEqual(installOrder.map((row) => row.prompts), [0, 1, 0]);
   const crewText = await page.getByTestId("install-crew").innerText();
-  for (const expected of ["Kiro Crew 0.14.1", "tar -xzf signal99-crew.tar.gz", 'kirocrew app install "$PWD/signal99"', "SIGNAL-99 page in Crew", "Sign in to Kiro if prompted", "first-shift drill", "ACK", "Chat with Dan, the on-call assistant"]) {
+  for (const expected of ["Kiro Crew 0.14.1", "tar -xzf signal99-crew.tar.gz", 'kirocrew app install "$PWD/signal99"', "SIGNAL-99 page in Crew", "watches your Crew chats", "first-shift drill", "ACK", "Chat with Dan, the on-call assistant"]) {
     assert.ok(crewText.includes(expected), `Crew steps missing: ${expected}`);
   }
   for (const stale of ["Open Receiver", "Open Pager Chat", "Allow once", "SIGNAL-99 READY"]) {
@@ -737,7 +782,6 @@ try {
     await checkLayout(narrow, width, height);
     await checkHeroLogWall(narrow, true);
     if (width === 390) await shot(narrow, "01c-hero-390-reduced.png");
-    await narrow.getByTestId("hero-sim-btn").click();
     await narrow.getByTestId("hero-pager").getByTestId("ack").click();
     await narrow.getByTestId("hero-pager").getByText("ACKED - PENDING").waitFor();
     await narrow.getByTestId("hero-watch-cta").click();

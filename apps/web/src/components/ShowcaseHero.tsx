@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import PagerD1 from "./PagerD1";
 import * as audio from "../lib/audio";
 import { HERO_NOISE_LINES, HERO_SIM_PAGES, TERMINAL_CHATTER, type UrgencyCode } from "../lib/showcaseModel";
@@ -23,9 +23,11 @@ interface HeroPage {
 export default function ShowcaseHero() {
   const [pages, setPages] = useState<HeroPage[]>([]);
   const [cursor, setCursor] = useState(0);
-  const [simIndex, setSimIndex] = useState(0);
   const [lastAction, setLastAction] = useState("");
   const seqRef = useRef(1);
+  const rangRef = useRef(false);
+  const beepOwedRef = useRef(false);
+  const wallRef = useRef<HTMLDivElement>(null);
 
   const current = pages[cursor];
   const ringing = current?.state === "ringing";
@@ -35,21 +37,38 @@ export default function ShowcaseHero() {
       ? "lit"
       : "amber";
 
-  function simulateIncoming() {
-    const spec = HERO_SIM_PAGES[simIndex % HERO_SIM_PAGES.length];
-    const id = seqRef.current++;
-    audio.unlock();
-    audio.beep(spec.code);
-    const nextPage: HeroPage = {
-      id,
-      code: spec.code,
-      text: spec.text,
-      source: spec.source,
-      state: "ringing",
-    };
-    setPages((prev) => [nextPage, ...prev].slice(0, 6));
+  /** Rings once when the background log stops. Sound plays now if the browser already allows it, else on the first click. */
+  const ringOnce = useCallback(() => {
+    if (rangRef.current) return;
+    rangRef.current = true;
+    const spec = HERO_SIM_PAGES[0];
+    if (audio.isUnlocked()) audio.beep(spec.code);
+    else beepOwedRef.current = true;
+    setPages([{ id: seqRef.current++, code: spec.code, text: spec.text, source: spec.source, state: "ringing" }]);
     setCursor(0);
-    setSimIndex((n) => (n + 1) % HERO_SIM_PAGES.length);
+  }, []);
+
+  useEffect(() => {
+    const feed = wallRef.current?.querySelector(".sc-hero-log-feed");
+    const animated = !!feed && getComputedStyle(feed).animationName !== "none";
+    if (!animated) {
+      ringOnce();
+      return;
+    }
+    const timer = window.setTimeout(ringOnce, 5200);
+    const done = () => ringOnce();
+    feed.addEventListener("animationend", done, { once: true });
+    return () => {
+      window.clearTimeout(timer);
+      feed.removeEventListener("animationend", done);
+    };
+  }, [ringOnce]);
+
+  function onPagerPointerDown() {
+    audio.unlock();
+    if (!beepOwedRef.current) return;
+    beepOwedRef.current = false;
+    if (current?.state === "ringing") audio.beep(current.code);
   }
 
   function onAck() {
@@ -98,7 +117,7 @@ export default function ShowcaseHero() {
 
   return (
     <section className="sc-hero" id="top" aria-labelledby="hero-title" data-testid="showcase-hero">
-      <div className="sc-hero-log-wall" data-testid="hero-log-wall" aria-hidden="true" inert>
+      <div className="sc-hero-log-wall" data-testid="hero-log-wall" aria-hidden="true" inert ref={wallRef}>
         {heroLogGroups.map((lines) => (
           <div className="sc-hero-log-group" key={lines}>
             <span className="sc-hero-log-feed" data-lines={lines} />
@@ -112,21 +131,18 @@ export default function ShowcaseHero() {
             <span className="sc-hero-contest-entry">Kiroween 2026 entry · Resurrection category</span>
           </p>
           <h1 id="hero-title" className="sc-h1">Hand off the shift. Walk away.</h1>
-          <p className="sc-hero-sub">A Kiro custom subagent triages your agent noise by intent — paging your desktop only when a real decision matters.</p>
+          <p className="sc-hero-sub">Your coding agents keep working. SIGNAL-99 reads their updates and pages your desktop only when a human decision is needed.</p>
           <div className="sc-hero-actions">
-            <button type="button" className="sc-btn sc-btn--primary" onClick={simulateIncoming} data-testid="hero-sim-btn">
-              Send a test page
-            </button>
-            <a className="sc-btn sc-btn--ghost" href="#walkthrough" data-testid="hero-watch-cta">
+            <a className="sc-btn sc-btn--primary" href="#walkthrough" data-testid="hero-watch-cta">
               Watch the walkthrough
             </a>
           </div>
         </div>
         <div className="sc-hero-stage">
-          <div className="sc-hero-pager" data-alert-code={current?.code ?? "none"} data-ringing={ringing || undefined} data-testid="hero-pager">
+          <div className="sc-hero-pager" onPointerDownCapture={onPagerPointerDown} data-alert-code={current?.code ?? "none"} data-ringing={ringing || undefined} data-testid="hero-pager">
             <PagerD1
               mode={lcdMode}
-              ringing={ringing}
+              ringing={ringing && !matchMedia("(prefers-reduced-motion: reduce)").matches}
               link={{ label: "DEMO", tone: "ok" }}
               operator={{
                 label: current?.code ?? "D1",

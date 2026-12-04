@@ -81,6 +81,11 @@ export function unlock(): void {
   }
 }
 
+/** True when sound can play now, without a new user gesture. Never creates an AudioContext. */
+export function isUnlocked(): boolean {
+  return audioContext?.state === "running";
+}
+
 /**
  * Play a beep pattern for the given urgency code.
  * Uses a square wave oscillator.

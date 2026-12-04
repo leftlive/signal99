@@ -37,13 +37,13 @@ export function stageGuide(step: StepId, scene: SceneState, dan: DanStage): Stag
       if (action === "drop" || action === "DROP") {
         return { anchor: "exchange", headline: "Routine update binned", detail: "The three coding agents keep working. D1 stays dark." };
       }
-      return { anchor: "exchange", headline: "Dan is on duty", detail: "Three coding agents send their updates to the Exchange." };
+      return { anchor: "exchange", headline: "Dan is on duty", detail: "Three coding agents send their updates to Dan." };
     }
     case 2: {
       const index = ACT2_TRIAGE_CASES.findIndex(({ id }) => id === scene.triageHighlight);
       const item = ACT2_TRIAGE_CASES[index];
       if (!item) {
-        return { anchor: "operator", headline: "Kiro reads the event", detail: "signal99-triage runs in a zero-tool sandbox." };
+        return { anchor: "operator", headline: "Kiro reads the event", detail: "A Kiro custom agent checks it against your shift rules." };
       }
       const copy = triageGuide[item.id];
       const decided = (scene.triageStep ?? 0) > index;
@@ -74,7 +74,7 @@ export function stageGuide(step: StepId, scene: SceneState, dan: DanStage): Stag
       return {
         anchor: "chat",
         headline: scene.kiro.length > 1 ? "Dan is updating the shift" : "Set the shift in plain English",
-        detail: "The Exchange starts in RELEASE. Ask Dan for two hours of deep focus.",
+        detail: "The shift starts in RELEASE. Ask Dan for two hours of deep focus.",
       };
   }
 }

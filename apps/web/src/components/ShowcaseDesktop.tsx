@@ -238,7 +238,7 @@ export function MenuBar({ step, scene }: { step: StepId; scene: SceneState }) {
   if (scene.walkPages[0]) {
     s99 = scene.walkPages[0].state === "ringing" ? scene.walkPages[0].code : "pending";
   }
-  const focusApp = step === 3 && scene.minimized ? "Focus Workspace" : step === 4 ? "Dead-Line Dan" : step === 2 ? "signal99-triage" : "Terminals";
+  const focusApp = step === 3 && scene.minimized ? "Focus Workspace" : step === 4 ? "Dead-Line Dan" : step === 2 ? "Triage" : "Terminals";
   return (
     <div className="dk-menubar" data-dim={scene.dim}>
       <span className="dk-mb-left">
@@ -308,14 +308,14 @@ function LocalBrainTriage({ scene }: { scene: SceneState }) {
   return (
     <Win
       rect={WINDOWS.operator}
-      title="Kiro Custom Subagent · signal99-triage (zero-tool sandbox)"
+      title="Triage · signal99-triage, a Kiro custom agent"
       variant="operator"
       z={30}
       testId="operator-window"
     >
       <div className="dk-triage-matrix">
         <div className="dk-triage-head">
-          <span>INBOUND EVENT &amp; SUBAGENT REASONING</span>
+          <span>INBOUND EVENT &amp; REASONING</span>
           <span>PATH</span>
           <span>VERDICT</span>
         </div>
@@ -453,7 +453,7 @@ export function Exchange({
         <div className="tx-nameplate">
           <div className="tx-brand-group">
             <span className="tx-brand">SIGNAL-99</span>
-            <span className="tx-model-tag">TX-01 // EXCHANGE</span>
+            <span className="tx-model-tag">INBOUND CONSOLE</span>
           </div>
           <div className="tx-freq-tag tabular">
             <span>CH: NIGHT-SHIFT</span>
@@ -491,8 +491,8 @@ export function Exchange({
             </aside>
             <div className="crt-exchange">
               <div className="exchange-head">
-                <div className="exchange-head-left">THE EXCHANGE</div>
-                <span className="dk-op-tag">Dead-Line Dan · local loopback</span>
+                <div className="exchange-head-left">ON-CALL DESK</div>
+                <span className="dk-op-tag">Dead-Line Dan · on this computer</span>
               </div>
               <div className="dan-stage-wrap">
                 <div className="dan-stage" data-dan-action={frame.action} data-dan-phase={dan.phase} data-dan-call={dan.call?.id} data-testid={`${testIdPrefix}dan-stage`}>
@@ -516,7 +516,7 @@ export function Exchange({
           <div className="hw-module">
             <div className="hw-mod-label">
               <span>STATUS</span>
-              <span className="hw-mod-meta">TX-01</span>
+              <span className="hw-mod-meta">DEMO</span>
             </div>
             <div className="status-led-stack">
               <div className="status-led-row">
@@ -524,7 +524,7 @@ export function Exchange({
                   <span className="hw-led" data-state="green" />
                   LINK
                 </span>
-                <span className="led-val">LOOPBACK</span>
+                <span className="led-val">LOCAL</span>
               </div>
               <div className="status-led-row">
                 <span className="led-left">
@@ -536,9 +536,9 @@ export function Exchange({
               <div className="status-led-row">
                 <span className="led-left">
                   <span className="hw-led" data-state="green" />
-                  BRAIN
+                  TRIAGE
                 </span>
-                <span className="led-val">KIRO SUBAGENT</span>
+                <span className="led-val">KIRO AGENT</span>
               </div>
             </div>
           </div>

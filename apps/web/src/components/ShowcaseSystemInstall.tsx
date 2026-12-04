@@ -78,7 +78,7 @@ export default function ShowcaseSystemInstall() {
               <h3>Kiro CLI</h3>
               <CopyPromptButton id="kiro" client="Kiro CLI" />
             </header>
-            <p className="sc-install-lead">Paste this into a Kiro CLI session in your project. Needs Node.js 24.</p>
+            <p className="sc-install-lead">Paste this into a Kiro CLI session in your project. Needs Node.js 22.12+ or 24.</p>
             <pre className="sc-install-prompt" data-testid="install-prompt" tabIndex={0} aria-label="Setup prompt for Kiro CLI">{INSTALL_PROMPT}</pre>
           </article>
           <article className="sc-install-row sc-install-row--compact" data-testid="install-row-claude-codex" data-order="3">

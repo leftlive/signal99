@@ -89,7 +89,7 @@ describe("showcaseChannel", () => {
 
 describe("showcaseModel compliance, redlines & completeness", () => {
   it("defines 4 walkthrough acts, 3 multi-client terminals, 3 shift detents, and 4 semantic lab scenarios", () => {
-    expect(SHOWCASE_STEPS.map(({ label }) => label)).toEqual(["On Duty", "Kiro Subagent", "Walk Away & Buzz", "Direct Dan"]);
+    expect(SHOWCASE_STEPS.map(({ label }) => label)).toEqual(["On Duty", "Triage", "Walk Away & Buzz", "Direct Dan"]);
     expect(NAV_LINKS.map((n) => n.label)).toEqual(["Compare", "Walkthrough", "Strategy Lab", "Install"]);
     expect(Object.values(TERMINALS).map((t) => t.title)).toEqual([
       "kiro-cli — worker-auth",
@@ -162,10 +162,10 @@ describe("showcaseModel compliance, redlines & completeness", () => {
       expect(allStrings).not.toMatch(re);
     }
 
-    expect(PRIVACY_STATEMENT).toContain("local Exchange stores");
-    expect(PRIVACY_STATEMENT).toContain("redacted event text to your authorized client");
-    expect(PRIVACY_STATEMENT).toContain("No extra API key");
-    expect(HERO_COPY.subtitle).toContain("Kiro custom subagent");
+    expect(PRIVACY_STATEMENT).toContain("keeps events, shift rules and receipts");
+    expect(PRIVACY_STATEMENT).toContain("redacted event text to the coding tool you already signed in to");
+    expect(PRIVACY_STATEMENT).toContain("no API key");
+    expect(HERO_COPY.subtitle).toContain("only when a human decision is needed");
     expect(INSTALL_PROMPT).toContain("skills/signal99");
     expect(INSTALL_PROMPT).toContain("https://github.com/leftlive/signal99");
     expect(allStrings).toContain("Dead-Line Dan");
@@ -224,7 +224,7 @@ describe("install copy comes from the repo docs", () => {
     expect(scripts["build:crew"]).toBeTruthy();
     expect(INSTALL_STEPS_CREW[0].note).toContain("Kiro Crew 0.14.1");
     expect(INSTALL_STEPS_CREW[0].download).toContain("from Releases");
-    expect(INSTALL_STEPS_CREW[3].note).toMatch(/SIGNAL-99 page in Crew.*Sign in to Kiro if prompted.*Chat with Dan, the on-call assistant.*drill.*ACK/);
+    expect(INSTALL_STEPS_CREW[3].note).toMatch(/SIGNAL-99 page in Crew.*Chat with Dan, the on-call assistant.*drill.*ACK/);
     expect(INSTALL_STEPS_CREW.map((step) => step.num)).toEqual(["01", "02", "03", "04"]);
   });
 });

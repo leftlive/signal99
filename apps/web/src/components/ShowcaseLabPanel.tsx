@@ -160,7 +160,7 @@ export default function ShowcaseLabPanel({
       decision: {
         badge: "READING",
         tone: "neutral",
-        text: `signal99-triage reads it against the ${SHIFT_STRATEGIES[shiftIndex].detent} policy`,
+        text: `Triage reads it against the ${SHIFT_STRATEGIES[shiftIndex].detent} shift rules`,
         mode: live ? "LIVE" : "DEMO",
       },
     }));
@@ -290,13 +290,13 @@ export default function ShowcaseLabPanel({
             <div className="sc-lr-row">
               <dt>Reason</dt>
               <dd className="sc-lr-reason">
-                {shown?.reason ?? (phase === "reading" ? "signal99-triage is reading the event against the policy…" : "Pick a test event.")}
+                {shown?.reason ?? (phase === "reading" ? "Reading the event against your shift rules…" : "Pick a test event.")}
               </dd>
             </div>
           </dl>
           <p className="sc-lr-source">{agentLabel}</p>
           {note && <p className="sc-lr-note">{note}</p>}
-          {receiptHref && <a href={receiptHref}>Open sandbox receipt</a>}
+          {receiptHref && <a href={receiptHref}>Open receipt</a>}
         </div>
       </div>
     </div>

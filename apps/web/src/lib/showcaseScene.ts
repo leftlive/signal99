@@ -387,7 +387,7 @@ export async function triageLoop(ctx: Ctx) {
   const c1 = ACT2_TRIAGE_CASES[0];
   ctx.print(c1.term, c1.event, "warn");
   const r1 = ctx.beginDan(c1.slip);
-  ctx.set({ triageHighlight: "nit", decision: { badge: "LISTENING", tone: "neutral", text: "Fake urgency enters signal99-triage", mode: "SUBAGENT" } });
+  ctx.set({ triageHighlight: "nit", decision: { badge: "LISTENING", tone: "neutral", text: "Fake urgency enters triage", mode: "TRIAGE" } });
   await ctx.transfer("prompt", termAnchor(c1.term), ANCHORS.operator, c1.slip);
   ctx.set({ triageReasoning: 1 });
   await ctx.wait(520);
@@ -397,7 +397,7 @@ export async function triageLoop(ctx: Ctx) {
   await ctx.resolveDan(r1, "drop");
   ctx.set((s) => ({
     binned: s.binned + 1,
-    decision: { badge: "DROP", tone: "neutral", text: 'Fake "URGENT!!" style nit · dropped by subagent', mode: "SUBAGENT" },
+    decision: { badge: "DROP", tone: "neutral", text: 'Fake "URGENT!!" style nit · dropped by triage', mode: "TRIAGE" },
     log: [{ id: nextId(), source: c1.client, text: c1.slip, tag: "DROP", outcome: "DROP" as const, pending: false, at: clock() }, ...s.log].slice(0, LOG_LIMIT),
   }));
   await ctx.wait(950);
@@ -407,7 +407,7 @@ export async function triageLoop(ctx: Ctx) {
   const c2Telegram = telegramLine("404", c2.pagerText ?? "");
   ctx.ask(c2.term, c2.event);
   const r2 = ctx.beginDan(c2.slip);
-  ctx.set({ triageHighlight: "mig", decision: { badge: "LISTENING", tone: "neutral", text: "Production rewrite enters signal99-triage", mode: "SUBAGENT" } });
+  ctx.set({ triageHighlight: "mig", decision: { badge: "LISTENING", tone: "neutral", text: "Production rewrite enters triage", mode: "TRIAGE" } });
   await ctx.transfer("prompt", termAnchor(c2.term), ANCHORS.operator, c2.slip);
   ctx.set({ triageReasoning: 2 });
   await ctx.wait(560);
@@ -416,7 +416,7 @@ export async function triageLoop(ctx: Ctx) {
   await ctx.transfer("handoff", ANCHORS.operator, ANCHORS.triageDan, c2Telegram);
   await ctx.resolveDan(r2, "blocked404");
   ctx.set((s) => ({
-    decision: { badge: "404 PASS", tone: "404", text: c2Telegram, mode: "SUBAGENT" },
+    decision: { badge: "404 PASS", tone: "404", text: c2Telegram, mode: "TRIAGE" },
     log: [{ id: nextId(), source: c2.client, text: c2Telegram, tag: "404", code: "404" as const, outcome: "PAGE" as const, pending: false, at: clock() }, ...s.log].slice(0, LOG_LIMIT),
   }));
   await ctx.wait(1050);
