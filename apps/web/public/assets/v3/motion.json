@@ -130,6 +130,73 @@
       ],
       "keyFrame": 2,
       "holdKeyFrameWhileActive": true
+    },
+    "answer": {
+      "asset": "answer-strip.png",
+      "frameDurationMs": [
+        90,
+        145,
+        235,
+        40,
+        40
+      ],
+      "keyFrame": 2
+    },
+    "waiting": {
+      "asset": "waiting-strip.png",
+      "frameDurationMs": [
+        95,
+        115,
+        275,
+        110,
+        85
+      ],
+      "keyFrame": 2
+    },
+    "continue": {
+      "asset": "continue-strip.png",
+      "frameDurationMs": [
+        85,
+        110,
+        410,
+        370,
+        120
+      ],
+      "keyFrame": 2
+    },
+    "recline": {
+      "asset": "recline-strip.png",
+      "frameDurationMs": [
+        1050,
+        175,
+        175,
+        200,
+        900
+      ],
+      "keyFrame": 0
+    },
+    "sleep": {
+      "asset": "stale-strip.png",
+      "frameDurationMs": [
+        130,
+        120,
+        550,
+        120,
+        170
+      ],
+      "keyFrame": 2
+    }
+  },
+  "ambient": {
+    "coffeeMs": 20000,
+    "wiggleMs": 40000,
+    "reclineMs": 60000,
+    "reclineRepeatMs": 16000,
+    "sleepMs": 180000,
+    "transmitter": {
+      "asset": "recline-transmitter.png",
+      "x": 136,
+      "y": 77
     }
   }
 }

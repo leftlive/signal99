@@ -70,7 +70,7 @@
 
 ### B — Standby that tells the truth
 
-- **REQ-98a**: operator presence and worker events
+- **REQ-98a** (independent review of `81bb8bb`): operator presence and worker events
   are operator-only writes. `POST /api/presence/:channelId` and
   `POST /api/events/:channelId` SHALL require `Authorization: Bearer
   <operator token>`. The token comes from `SIGNAL99_OPERATOR_TOKEN` (a
@@ -184,7 +184,7 @@
   (`AI ERR`). No credential value SHALL appear in any response or log.
   The same `{mode, ai}` SHALL be pushed on SSE `init`, every `heartbeat`, and
   every `signal`, so a console that stays connected updates its badge
-  without a reconnect.
+  without a reconnect (review of `81bb8bb`).
 
 ## Acceptance criteria
 

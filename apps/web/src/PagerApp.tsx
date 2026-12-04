@@ -1,5 +1,5 @@
 /**
- * /pager: the one 320x220 receiver (item #23). Same document in three hosts:
+ * /pager: the shared D1 receiver (item #23). Same document in three hosts:
  *  - judge console iframe (?embed=1): silent, POSTs directly
  *  - standalone tab: Web Audio after a gesture, POSTs directly
  *  - Mac WKWebView (Spec 06): posts ack/snooze/log/openEvidence; native rings and POSTs
@@ -9,24 +9,30 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import * as audio from "./lib/audio";
 import { computeStandby, fmtAge, type ServerLiveness } from "./lib/liveness";
 import {
-  applyInit,
+  browseCursor,
   canAck,
   canLog,
   canSnooze,
+  channelLabel,
   channelOf,
   cursorAfter,
   evidenceOf,
+  crewReceiptOf,
   hostOf,
+  initialPagerState,
   isSnoozed as snoozedNow,
   lcdText,
   newRings,
   pendingPages,
+  receiveInit,
+  receivePage,
   snoozeMs,
   stateLabel,
-  upsert,
   type PagerPage,
+  type PagerViewState,
 } from "./lib/pagerModel";
-import "./pager.css";
+import { crewChannelLabel } from "../../../crew-app/channel.mjs";
+import PagerD1 from "./components/PagerD1";
 
 type NativeBridge = { postMessage: (m: unknown) => void };
 type BridgeMsg =
@@ -40,18 +46,21 @@ function nativeBridge(): NativeBridge | null {
 
 const BACKOFF = [1000, 2000, 5000, 10_000, 30_000];
 
-export default function PagerApp() {
-  const bridge = useMemo(nativeBridge, []);
-  const host = useMemo(() => hostOf(location.search, bridge !== null), [bridge]);
-  const channel = useMemo(() => channelOf(location.search), []);
+type DesktopReceiver = { prefix: string; channel: string; webOrigin: string };
 
-  const [pages, setPages] = useState<PagerPage[]>([]);
+export default function PagerApp({ desktop }: { desktop?: DesktopReceiver } = {}) {
+  const bridge = useMemo(nativeBridge, []);
+  const host = desktop ? "embed" : hostOf(location.search, bridge !== null);
+  const channel = desktop?.channel ?? channelOf(location.search);
+  const prefix = desktop?.prefix ?? "";
+
+  const [view, setView] = useState<PagerViewState>(initialPagerState);
+  const { pages, cursorId } = view;
   const [sseOpen, setSseOpen] = useState(false);
   const [lastEventAt, setLastEventAt] = useState<number | null>(null);
   const [live, setLive] = useState<ServerLiveness | null>(null);
   const [liveAt, setLiveAt] = useState<number | null>(null);
   const [now, setNow] = useState(() => Date.now());
-  const [cursorId, setCursorId] = useState<string | null>(null);
   const [snoozed, setSnoozed] = useState<Record<string, number>>({});
   const seenRef = useRef(new Set<string>());
   const gestured = useRef(false);
@@ -67,16 +76,11 @@ export default function PagerApp() {
     bridge?.postMessage({ ...m, gen });
   };
 
-  function ring(code: string) {
-    // native: the Mac shell rings from its own SSE for new signals only (never on
-    // init), so the page posts no `ring` at all; one owner, no double ring.
-    // embed: the console beeps; the receiver stays silent.
-    if (host === "web" && gestured.current) audio.beep(code);
-  }
-
-  // Ring once per page id, outside the state updater (StrictMode-safe).
+  // The native shell and Crew background take their own server ring claims.
   useEffect(() => {
-    for (const p of newRings(seenRef.current, pages)) ring(p.code);
+    for (const page of newRings(seenRef.current, pages)) {
+      if (host === "web" && gestured.current) void audio.ringOnce("", channel, page.signalId, page.code);
+    }
     // Another host (Mac, console, evidence card) ACKed or resolved it: a local
     // snooze must not re-ring a page the server no longer calls ringing.
     for (const p of pages) if (p.state !== "ringing" && snoozeTimers.current.has(p.signalId)) clearSnooze(p.signalId);
@@ -109,7 +113,7 @@ export default function PagerApp() {
       }
     };
     const connect = () => {
-      es = new EventSource(`/api/stream/${encodeURIComponent(channel)}`);
+      es = new EventSource(`${prefix}/api/stream/${encodeURIComponent(channel)}`);
       es.onopen = () => {
         tries = 0;
         setSseOpen(true);
@@ -122,20 +126,22 @@ export default function PagerApp() {
         timer = setTimeout(connect, BACKOFF[Math.min(tries++, BACKOFF.length - 1)]);
       };
       es.addEventListener("init", (ev) => {
-        const d = JSON.parse((ev as MessageEvent).data) as { pages?: PagerPage[]; liveness?: ServerLiveness };
-        setPages((prev) => applyInit(prev, d.pages ?? [])); // REQ-92: pending survives refresh and reconnect
+        const d = JSON.parse((ev as MessageEvent).data) as { pages?: PagerPage[]; liveness?: ServerLiveness; muted?: boolean; health?: unknown };
+        if (typeof d.muted === "boolean") audio.setMuted(d.muted);
+        setView((prev) => receiveInit(prev, d.pages ?? [])); // REQ-92: pending survives refresh and reconnect
         seenLive(d.liveness);
       });
+      es.addEventListener("sound", (event) => audio.setMuted(JSON.parse(event.data).muted));
       es.addEventListener("page", (ev) => {
         const d = JSON.parse((ev as MessageEvent).data) as { page: PagerPage; liveness?: ServerLiveness };
-        setPages((prev) => upsert(prev, d.page));
+        setView((prev) => receivePage(prev, d.page));
         seenLive(d.liveness);
       });
       es.addEventListener("signal", (ev) => {
-        const d = JSON.parse((ev as MessageEvent).data) as { page?: PagerPage };
+        const d = JSON.parse((ev as MessageEvent).data) as { page?: PagerPage; health?: unknown };
         if (d.page) {
           const p = d.page;
-          setPages((prev) => upsert(prev, p));
+          setView((prev) => receivePage(prev, p));
         }
         seenLive();
       });
@@ -152,13 +158,20 @@ export default function PagerApp() {
       if (timer) clearTimeout(timer);
       es?.close();
     };
-  }, [channel]);
+  }, [channel, prefix]);
 
   const pending = pendingPages(pages);
   const idx = cursorAfter(cursorId, pending);
   const cur: PagerPage | undefined = pending[idx];
   const standby = computeStandby(sseOpen, lastEventAt, live, liveAt, now, pending.length);
-  const evidence = evidenceOf(cur, channel, location.origin);
+  const params = new URLSearchParams(location.search);
+  const crew = host !== "native" && (desktop || location.hostname === "signal99.apps.localhost" || params.get("host") === "crew");
+  const desktopPanel = crew && params.get("desktop") === "1";
+  const evidence = crew ? null : evidenceOf(cur, channel, location.origin);
+  const sandbox = host !== "native" && new URLSearchParams(location.search).get("sandbox") === "1";
+  const receipt = crew ? crewReceiptOf(cur, channel) : sandbox && cur?.source === "showcase/sandbox"
+    ? `/showcase/receipt/${encodeURIComponent(channel)}/${encodeURIComponent(cur.signalId)}`
+    : undefined;
   const isSnoozed = cur ? snoozedNow(cur, snoozed[cur.signalId], now) : false;
   const ringing = cur?.state === "ringing" && !isSnoozed;
 
@@ -170,14 +183,17 @@ export default function PagerApp() {
   }
 
   function postPage(id: string, action: "ack" | "resolve", resolution?: "logged") {
-    fetch(`/api/pages/${encodeURIComponent(channel)}/${encodeURIComponent(id)}/${action}`, {
+    fetch(`${prefix}/api/pages/${encodeURIComponent(channel)}/${encodeURIComponent(id)}/${action}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(resolution ? { resolution } : {}),
     })
       .then((r) => r.json() as Promise<{ page?: PagerPage }>)
       .then((j) => {
-        if (j.page) setPages((prev) => upsert(prev, j.page!));
+        if (j.page) {
+          const p = j.page;
+          setView((prev) => receivePage(prev, p));
+        }
       })
       .catch(() => {
         /* link lost shows on the status row; init restores state on reconnect */
@@ -212,7 +228,7 @@ export default function PagerApp() {
         setSnoozed(({ [id]: _drop, ...rest }) => rest);
         // Re-ring only if the server still says ringing (no ACK/LOG elsewhere meanwhile).
         const still = pagesRef.current.find((p) => p.signalId === id);
-        if (host === "web" && gestured.current && still?.state === "ringing") audio.beep(code);
+        if (host === "web" && gestured.current && still?.state === "ringing") void audio.ringOnce("", channel, id, code);
       }, ms),
     );
   }
@@ -228,87 +244,54 @@ export default function PagerApp() {
   function browse(step: number) {
     if (pending.length < 2) return;
     key();
-    const n = (idx + step + pending.length) % pending.length;
-    setCursorId(pending[n].signalId);
+    setView((prev) => browseCursor(prev, step));
   }
 
   const op =
     standby.op === "fresh" ? `OP ${fmtAge(standby.opAgeSec)}` : standby.op === "none" ? "OP NONE" : standby.op === "stale" ? "OP STALE" : "OP ?";
   const lcdMode = cur ? (cur.code === "404" || isSnoozed ? "amber" : "lit") : "off";
 
+  const evidenceControl = evidence ? (
+    host === "native" ? (
+      <button className="rx-btn ev" onClick={() => post({ type: "openEvidence", url: evidence })} data-testid="evidence">
+        EVIDENCE
+      </button>
+    ) : (
+      <a className="rx-btn ev" href={evidence} target="_blank" rel="noopener noreferrer" data-testid="evidence">
+        EVIDENCE
+      </a>
+    )
+  ) : receipt ? (
+    <a className="rx-btn ev" href={desktop ? new URL(receipt, desktop.webOrigin).href : receipt} target={desktopPanel ? "_self" : "_blank"} rel="noopener noreferrer"
+      data-testid={crew ? "crew-receipt" : "sandbox-receipt"}>
+      RECEIPT
+    </a>
+  ) : (
+    <span className="rx-btn ev off" aria-hidden="true">NO EVIDENCE</span>
+  );
+
   return (
-    <div className="rx" data-host={host} data-channel={channel}>
-      <div className="rx-top">
-        <span className="rx-model">S-99 RX / VHF 152.48</span>
-        <span className="rx-lamps">
-          <span className={`rx-lamp ${standby.link === "ok" ? "ok" : "bad"}`} title="link" />
-          <span data-testid="link">{standby.link === "ok" ? "LINK" : "LOST"}</span>
-          <span className={`rx-lamp ${standby.op === "fresh" ? "ok" : standby.op === "stale" ? "warn" : "dim"}`} title="operator" />
-          <span data-testid="op">{op}</span>
-          <span className={`rx-lamp ${cur?.code === "911" && ringing ? "red" : "dim"}`} title="911" />
-        </span>
-      </div>
-
-      <div className={`rx-lcd ${lcdMode}${ringing ? " ringing" : ""}`} data-testid="lcd">
-        {cur ? (
-          <>
-            <div className="rx-lcd-text">{lcdText(cur)}</div>
-            <div className="rx-lcd-foot">
-              <span data-testid="state">{stateLabel(cur, snoozed[cur.signalId], now)}</span>
-              <span>
-                {idx + 1}/{pending.length}
-              </span>
-            </div>
-          </>
-        ) : (
-          <>
-            <div className="rx-lcd-text">STANDBY</div>
-            <div className="rx-lcd-foot">
-              <span>{standby.link === "ok" ? "NO PENDING PAGES" : "RECONNECTING"}</span>
-              <span>CH {channel.toUpperCase().slice(0, 12)}</span>
-            </div>
-          </>
-        )}
-      </div>
-
-      <div className="rx-nav">
-        <button className="rx-btn sm" onClick={() => browse(-1)} disabled={pending.length < 2} aria-label="previous page">
-          {"<"}
-        </button>
-        <span className="rx-pending" data-testid="pending">
-          PENDING {pending.length}
-        </span>
-        {evidence ? (
-          host === "native" ? (
-            <button className="rx-btn ev" onClick={() => post({ type: "openEvidence", url: evidence })} data-testid="evidence">
-              EVIDENCE
-            </button>
-          ) : (
-            <a className="rx-btn ev" href={evidence} target="_blank" rel="noopener noreferrer" data-testid="evidence">
-              EVIDENCE
-            </a>
-          )
-        ) : (
-          <span className="rx-btn ev off" aria-hidden="true">
-            NO EVIDENCE
-          </span>
-        )}
-        <button className="rx-btn sm" onClick={() => browse(1)} disabled={pending.length < 2} aria-label="next page">
-          {">"}
-        </button>
-      </div>
-
-      <div className="rx-keys">
-        <button className="rx-btn key" onClick={onAck} disabled={!canAck(cur)} data-testid="ack">
-          ACK
-        </button>
-        <button className="rx-btn key" onClick={onSnooze} disabled={!canSnooze(cur)} data-testid="snooze">
-          SNOOZE
-        </button>
-        <button className="rx-btn key" onClick={onLog} disabled={!canLog(cur)} data-testid="log">
-          LOG
-        </button>
-      </div>
-    </div>
+    <PagerD1
+      shell={{ className: "rx", "data-host": host, "data-channel": channel, "data-sandbox": sandbox || undefined }}
+      lcd={{ "data-testid": "lcd", "data-code": cur?.code }}
+      mode={lcdMode}
+      ringing={ringing}
+      link={standby.link === "ok" ? { label: "LINK", tone: "ok" } : { label: "LINK LOST", tone: "bad" }}
+      operator={{ label: op, tone: cur?.code === "911" && ringing ? "red" : standby.op === "fresh" ? "ok" : standby.op === "stale" ? "warn" : "dim" }}
+      text={cur ? lcdText(cur) : "STANDBY"}
+      state={cur ? <span data-testid="state">{stateLabel(cur, snoozed[cur.signalId], now)}</span>
+        : standby.link === "ok" ? "NO PENDING PAGES" : "RECONNECTING"}
+      position={cur ? <>{cur.demonstration && <>TEST · </>}{crew && <>{crewChannelLabel(channel).toUpperCase()} · </>}{idx + 1}/{pending.length}</>
+        : <span title={channel}>{crew ? crewChannelLabel(channel).toUpperCase() : channel === "demo" ? channelLabel(channel) : `CH ${channel}`}</span>}
+      pending={`PENDING ${pending.filter((page) => !page.demonstration).length}`}
+      evidence={evidenceControl}
+      actions={{
+        prev: pending.length >= 2 ? () => browse(-1) : undefined,
+        next: pending.length >= 2 ? () => browse(1) : undefined,
+        ack: canAck(cur) ? onAck : undefined,
+        snooze: canSnooze(cur) ? onSnooze : undefined,
+        log: canLog(cur) ? onLog : undefined,
+      }}
+    />
   );
 }

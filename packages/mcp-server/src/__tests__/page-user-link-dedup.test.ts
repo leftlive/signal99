@@ -10,7 +10,7 @@ const triage = {
   urgency_code: '200',
   pager_text: 'FIX-SLUG DONE - TESTS PASS REVIEW',
   reason: 'Local rule: 200.',
-  mode: 'local-fallback',
+  mode: 'kiro',
 };
 
 function mockFetch(body: Record<string, unknown>, status = 202) {

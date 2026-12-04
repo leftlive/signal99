@@ -63,8 +63,8 @@
       head and active writes. Concurrency tests use real parallel CLI
       processes, with a negative control.
       — _REQ-86, AC-11_
-- [x] 16. Publish the verification outcomes and rerun instructions
-      (`SPEC04-VERIFICATION.md`).
+- [x] 16. Raw logs archived in the repo, redacted, with a manifest
+      (`scripts/redact-log.mjs`, `docs/spec04-demo/raw/`).
       — _REQ-87_
 - [x] 17. Item 4 re-review on `4630da3`: writes bound to the dispatched duty
       (`.signal99/active-work` via `dispatch`, `.signal99/work/**` denied,

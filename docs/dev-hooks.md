@@ -1,19 +1,53 @@
-# Development quick-regression hook
+# Development quick-regression hook (item 10)
 
-The [development agent](../.kiro/agents/signal99-dev.json) runs a Stop hook at the end of a turn. The [workspace hook](../.kiro/hooks/signal99-dev-regress.json) runs after Kiro executes a spec task in spec mode. Both call the [same fixed runner](../scripts/hooks/dev-regress.mjs) without using payload text as command arguments. The runner has no paging or model calls. The duty operator and worker profiles do not declare the development Stop hook.
+Development only. A fixed command runs a fixed quick regression set when a
+Kiro development step finishes. It never touches duty work: the
+`signal99-operator` and `signal99-worker` profiles are unchanged (no shell
+added, no hooks added). It never calls `page_user` and is not a model hook.
 
-The quick set includes server pages, evidence card and AI status, web liveness, badge and telegram formatting, and MCP check-page tests. The runner writes per-run JSON and appends JSONL under `.signal99/dev-hooks`. Inspect `event`, `ok`, the counts and each suite's `exit`. Process exit 0 alone cannot establish that tests passed.
+## Triggers (verified on kiro-cli 3.6.2, v3, headless)
 
-## Repeat locally
+| Trigger | Where | When it fires |
+|---|---|---|
+| `PostTaskExec` | `.kiro/hooks/signal99-dev-regress.json` (workspace) | After a spec task is executed (`--mode spec`). Duty sessions never run spec tasks, so they never fire it. |
+| `Stop` | `.kiro/agents/signal99-dev.json` (dev profile) | At the end of every turn of a `signal99-dev` session, for work without a spec task. |
 
-Use a disposable checkout, Node 24 and `npm ci`. The manual entry point exercises the runner directly. Use Kiro v3 to verify which trigger invokes it.
+## What runs
+
+`node scripts/hooks/dev-regress.mjs` runs vitest on a fixed file list,
+ACK/page state and link/operator status first:
+
+- `apps/server`: `pages.test.ts`, `evidence-card.test.ts`, `ai-status.test.ts`,
+  and the property tests
+- `apps/web`: `liveness.test.ts`, `badge.test.ts`, `telegram.test.ts`
+- `packages/mcp-server`: `check-page.test.ts`
+- `packages/duty`: `state.property.test.ts`
+
+The hook sets `SIGNAL99_PBT_RUNS=100` for its quick run. Regular
+`npm test` runs 1,000 cases per property by default.
+
+It writes `.signal99/dev-hooks/<stamp>-<event>.json` (full result,
+including each failure's file, test and first message line), appends one
+line to `.signal99/dev-hooks/log.jsonl`, and prints a summary to stderr. It
+always exits 0, so it never blocks or loops the session; read the result
+in the log. Nothing in the hook payload is used as a command argument.
+
+## Re-run
 
 ```sh
-node scripts/hooks/dev-regress.mjs < /dev/null
-kiro-cli chat --v3 --no-interactive --agent signal99-dev --trust-tools=read \
-  "Read apps/web/src/lib/liveness.ts and summarize LINK_SILENCE_MS. Make no changes."
+node scripts/hooks/dev-regress.mjs < /dev/null           # manual
+kiro-cli chat --v3 --no-interactive --agent signal99-dev "…"            # Stop
+kiro-cli chat --v3 --no-interactive --mode spec --trust-all-tools "Execute task N of .kiro/specs/<spec>/tasks.md"   # PostTaskExec
+tail -n 5 .signal99/dev-hooks/log.jsonl
 ```
 
-For PostTaskExec, create a disposable spec with one task that writes a single marker under `docs/`. Open `kiro-cli chat --v3 --mode spec --trust-tools=` and review each permission prompt. Approve reads of the probe spec and only the requested marker write and task bookkeeping. Confirm a new `PostTaskExec` record after the task finishes. Capture the Kiro shell exit status independently and record any abnormal exit alongside the hook JSON. A manual result does not establish trigger delivery. See the [recorded results](dev-hooks-demo/README.md).
+Node 24 must be first on `PATH`; the hook uses the same `node`.
 
-To check failure reporting, use a disposable copy with an intentionally failing ordinary assertion in the liveness test set. Execute one read-only development turn, inspect the report, then discard the copy. The quick set supplements workspace testing.
+## Limits
+
+- The `PostTaskExec` payload did not carry a task id the script could
+  read (`task: null`). The session id is recorded.
+- The workspace hook file is loaded by every session in this workspace.
+  It only acts on `PostTaskExec`, which duty sessions do not trigger.
+- The quick set takes about 1 s; it is not the full suite. Run
+  `npm test --workspaces --if-present` before committing.

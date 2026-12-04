@@ -1,6 +1,9 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { spawn, type ChildProcess } from 'child_process';
+import { randomBytes } from 'node:crypto';
 import { join } from 'path';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -12,7 +15,13 @@ describe('integration: page_user over stdio + live server', async () => {
   let mcpClient: Client | null = null;
   let mcpTransport: StdioClientTransport | null = null;
   let serverUrl: string = '';
-  let channelId: string = 'test-integration';
+  const channelId = 'test-integration';
+  const operatorToken = randomBytes(32).toString('hex');
+  const testData = mkdtempSync(join(tmpdir(), 'signal99-mcp-test-'));
+  const serverEnv = { ...process.env, HOME: testData, SIGNAL99_STATE_FILE: join(testData, 'pages.json'), HOST: '127.0.0.1', SIGNAL99_OPERATOR_TOKEN: operatorToken };
+  for (const name of ['SIGNAL99_KIRO_BIN', 'SIGNAL99_KIRO_HOME', 'SIGNAL99_EVIDENCE_DIR']) {
+    delete (serverEnv as NodeJS.ProcessEnv)[name];
+  }
 
   beforeAll(async () => {
     // Step 1: Build and start the real apps/server on an ephemeral port
@@ -37,7 +46,7 @@ describe('integration: page_user over stdio + live server', async () => {
 
     // Start server on ephemeral port (PORT=0 to let OS choose)
     return new Promise<void>((resolve, reject) => {
-      const env = { ...process.env, PORT: '0' };
+      const env = { ...serverEnv, PORT: '0' };
       serverProcess = spawn('node', [join(distDir, 'index.js')], {
         env,
         stdio: ['pipe', 'pipe', 'pipe'], // stdin, stdout, stderr
@@ -69,7 +78,7 @@ describe('integration: page_user over stdio + live server', async () => {
       
       // Restart with fixed port
       serverProcess = spawn('node', [join(distDir, 'index.js')], {
-        env: { ...process.env, PORT: testPort.toString() },
+        env: { ...serverEnv, PORT: testPort.toString() },
         stdio: ['pipe', 'pipe', 'pipe'],
       });
 
@@ -77,7 +86,7 @@ describe('integration: page_user over stdio + live server', async () => {
         reject(new Error(`Failed to spawn server: ${err.message}`));
       });
 
-      serverUrl = `http://localhost:${testPort}`;
+      serverUrl = `http://127.0.0.1:${testPort}`;
 
       // Give the server a moment to start
       setTimeout(async () => {
@@ -217,10 +226,9 @@ describe('integration: page_user over stdio + live server', async () => {
       // Step 4: Parse and assert the result
       const parsed = JSON.parse(resultText.text);
 
-      expect(parsed.decision).toBe('PASS');
-      expect(parsed.urgency_code).toBe('911');
-      expect(parsed.pager_text).toBeTruthy();
-      expect(parsed.pager_text.length).toBeGreaterThan(0);
+      expect(parsed.decision).toBe('PENDING');
+      expect(parsed.urgency_code).toBe('');
+      expect(parsed.pager_text).toBe('');
       expect(parsed.signal_id).toBeTruthy();
       expect(parsed.channel).toBe(channelId);
 
@@ -335,7 +343,7 @@ describe('integration: page_user over stdio + live server', async () => {
       );
       expect(signal).toBeTruthy();
       expect(signal?.triage).toBeTruthy();
-      expect(signal?.triage?.urgency_code).toBe('911');
+      expect(signal?.triage?.urgency_code).toBe('');
     } finally {
       // Clean up MCP client
       if (mcpClient) {
@@ -343,4 +351,55 @@ describe('integration: page_user over stdio + live server', async () => {
       }
     }
   }, 30000); // 30 second timeout for the test
+
+  it('delivers four authenticated local operator codes and keeps ordinary hints advisory', async () => {
+    const channel = 'test-operator';
+    const headers = { 'Content-Type': 'application/json' };
+    const post = (path: string, body: object, token?: string) => fetch(serverUrl + path, {
+      method: 'POST',
+      headers: { ...headers, ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify(body),
+    });
+    const payload = { source: 'kiro-operator', sender: 'mcp:page_user', urgency_hint: '200', content: 'SIGNAL-99 READY', dedup_key: 'operator:200' };
+    expect((await post(`/api/operator/page/${channel}`, payload)).status).toBe(401);
+    expect((await post(`/api/operator/page/${channel}`, payload, 'wrong-token')).status).toBe(401);
+    const ordinary = await post(`/api/signal/${channel}`, payload, operatorToken);
+    expect(await ordinary.json()).toMatchObject({ triage: { decision: 'PENDING' } });
+
+    const client = new Client({ name: 'operator-integration', version: '1.0.0' }, { capabilities: {} });
+    const env = { ...process.env, SIGNAL99_WEBHOOK_URL: `${serverUrl}/api/signal/${channel}`,
+      SIGNAL99_OPERATOR_TOKEN: operatorToken };
+    await client.connect(new StdioClientTransport({
+      command: process.execPath,
+      args: [join(__dirname, '../../dist/index.js'), '--presence', 'operator'],
+      env,
+    }));
+    try {
+      const call = async (name: string, args: Record<string, unknown>) => {
+        const result = await client.callTool({ name, arguments: args });
+        expect(result.isError).toBe(false);
+        const content = result.content as Array<{ text: string }>;
+        return JSON.parse(content[0].text);
+      };
+      expect(await call('check_page', {})).toMatchObject({ pending: 0, pages: [] });
+      const codes = [['911', 'PROD OFFLINE'], ['404', 'CHOOSE A OR B'], ['200', 'SIGNAL-99 READY'], ['001', 'CALL ME']];
+      for (const [code, summary] of codes) {
+        const args = { urgency_hint: code, summary, dedup_key: `operator:${code}` };
+        const first = await call('page_user', args);
+        expect(first).toMatchObject({ decision: 'PASS', urgency_code: code, pager_text: summary, channel });
+        expect(await call('page_user', args)).toMatchObject({ duplicate: true, signal_id: first.signal_id });
+        expect((await post(`/api/pages/${channel}/${first.signal_id}/ack`, {})).status).toBe(200);
+        expect(await call('check_page', { signal_id: first.signal_id })).toMatchObject({
+          page: { signalId: first.signal_id, state: 'acked', text: summary, code },
+        });
+        expect((await fetch(`${serverUrl}/api/pages/other?id=${first.signal_id}`)).status).toBe(404);
+      }
+      const firstRead = await call('check_page', {});
+      expect(firstRead.pending).toBe(4);
+      expect(firstRead.pages.map((page: { state: string }) => page.state)).toEqual(Array(4).fill('acked'));
+      expect(await call('check_page', {})).toEqual(firstRead);
+    } finally {
+      await client.close();
+    }
+  });
 });

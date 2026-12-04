@@ -1,38 +1,42 @@
-// Spec 05 REQ-107: honest AI/RULE status. Model is mocked; no network, no key value anywhere.
-import { afterEach, describe, expect, it } from "vitest";
-import { _resetAiStatus, _setGemini, aiStatus, effectiveMode, triage } from "../triage.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { KiroError } from "../kiro-acp.js";
+import { _resetAiStatus, _setKiroPrompt, aiStatus, triage } from "../triage.js";
 
-afterEach(() => {
-  delete process.env.GEMINI_API_KEY;
-  _setGemini(null);
-  _resetAiStatus();
-});
+afterEach(() => { _setKiroPrompt(null); _resetAiStatus(); vi.unstubAllEnvs(); });
 
-describe("aiStatus", () => {
-  it("no key: RULE, none", async () => {
-    await triage("d", "Stripe 504 on prod");
-    expect(aiStatus()).toEqual({ configured: false, lastOutcome: "none" });
-    expect(effectiveMode()).toBe("local-fallback");
+describe("Kiro analysis status", () => {
+  it("remains pending without Kiro even when the retired environment is set", async () => {
+    vi.stubEnv("SIGNAL99_KIRO_BIN", "/no-such/signal99-kiro-cli");
+    vi.stubEnv("GEMINI_API_KEY", "obsolete-test-value");
+    expect(await triage("d", "Production outage")).toMatchObject({ decision: "PENDING", reason: "Kiro unavailable" });
+    expect(aiStatus()).toMatchObject({ configured: false, lastOutcome: "unavailable", lastError: "offline" });
   });
 
-  it("key + working model: AI", async () => {
-    process.env.GEMINI_API_KEY = "test-key-not-real";
-    _setGemini(async () => ({ decision: "PASS", urgency_code: "911", pager_text: "X", reason: "r" }));
-    const r = await triage("d", "Stripe 504 on prod");
-    expect(r.mode).toBe("llm");
-    expect(aiStatus()).toEqual({ configured: true, lastOutcome: "ok" });
-    expect(effectiveMode()).toBe("llm");
-    expect(JSON.stringify(aiStatus())).not.toContain("test-key");
+  it.each(["timeout", "offline", "model_unavailable"] as const)("reports %s without a decision", async (kind) => {
+    _setKiroPrompt(async () => { throw new KiroError(kind); });
+    expect(await triage("d", "Production outage")).toMatchObject({ decision: "PENDING" });
+    expect(aiStatus().lastError).toBe(kind);
   });
 
-  it("key + failing model: falls back and says so", async () => {
-    process.env.GEMINI_API_KEY = "test-key-not-real";
-    _setGemini(async () => {
-      throw new Error("Gemini HTTP 403");
-    });
-    const r = await triage("d", "Stripe 504 on prod");
-    expect(r.mode).toBe("local-fallback");
-    expect(aiStatus()).toEqual({ configured: true, lastOutcome: "fallback", lastError: "http" });
-    expect(effectiveMode()).toBe("local-fallback");
+  it("accepts one JSON code fence from the ACP stream without loosening its schema", async () => {
+    const json = '{"decision":"DROP","urgency_code":"001","pager_text":"","reason":"test response"}';
+    _setKiroPrompt(async () => '```json\n' + json + '\n```');
+    expect(await triage("d", "test")).toMatchObject({ decision: "DROP", mode: "kiro" });
+    _setKiroPrompt(async () => 'text before\n```json\n' + json + '\n```');
+    expect(await triage("d", "test")).toMatchObject({ decision: "PENDING" });
+  });
+
+  it.each([
+    "not JSON", '{"decision":"PASS","urgency_code":"999","pager_text":"TEST","reason":"test"}',
+    '{"decision":"PASS","urgency_code":"911","pager_text":"test","reason":"test"}',
+    '{"decision":"PASS","urgency_code":"911","pager_text":"","reason":"test"}',
+    '{"decision":"DROP","urgency_code":"001","pager_text":"TEST","reason":"test"}',
+    '{"decision":"PASS","urgency_code":"911","pager_text":"TEST","reason":"test","command":"forbidden"}',
+  ])("keeps invalid results pending and recovers on the next valid answer", async (value) => {
+    _setKiroPrompt(async () => value);
+    expect(await triage("d", "test")).toMatchObject({ decision: "PENDING", reason: "Kiro reply failed validation" });
+    _setKiroPrompt(async () => '{"decision":"PASS","urgency_code":"911","pager_text":"TEST","reason":"test"}');
+    expect(await triage("d", "test")).toMatchObject({ decision: "PASS", mode: "kiro" });
+    expect(aiStatus().lastOutcome).toBe("ok");
   });
 });

@@ -1,37 +1,31 @@
 <!doctype html>
+<html lang="en" class="rx-document">
 <meta charset="utf-8">
-<title>S99 PAGER (PLACEHOLDER)</title>
-<style>
-  :root { --bg:#0B0C0E; --card:#14161A; --text:#E6E8EC; --muted:#6B7280; --line:#22252A;
-          --alert-911:#EF4444; --lcd-off:#1A2B1C; --lcd-on:#84CC16; --ink:#0F1A11;
-          --amber-off:#2B1F10; --amber-on:#F59E0B; --amber-ink:#1C1206; }
-  * { box-sizing:border-box; margin:0; -webkit-user-select:none; user-select:none; cursor:default; }
-  html,body { width:320px; height:220px; background:var(--bg); overflow:hidden;
-              font:10px ui-monospace,"JetBrains Mono",Menlo,monospace; color:var(--muted); }
-  #shell { position:absolute; inset:8px; background:var(--card); border:1px solid var(--line); border-radius:2px; padding:8px; }
-  #top { display:flex; justify-content:space-between; align-items:center; letter-spacing:.08em; }
-  #led { width:8px; height:8px; border-radius:50%; background:#2a2d33; }
-  #led.on { background:var(--alert-911); }
-  #lcd { margin-top:8px; height:84px; background:var(--lcd-off); border:1px solid var(--line); padding:8px;
-         color:var(--ink); font:bold 14px/18px ui-monospace,Menlo,monospace; letter-spacing:.04em;
-         transition:background .25s; word-break:break-all; }
-  #lcd.lit { background:var(--lcd-on); }
-  #lcd.amber { background:var(--amber-on); color:var(--amber-ink); }
-  #l2 { margin-top:2px; font-size:10px; opacity:.75; }
-  #keys { display:flex; gap:8px; margin-top:8px; }
-  button { flex:1; height:28px; background:#1b1e23; color:var(--text); border:1px solid var(--line);
-           border-radius:2px; font:inherit; letter-spacing:.1em; }
-  button:active { background:#262a31; }
-  #foot { margin-top:6px; display:flex; align-items:center; justify-content:center; gap:8px; letter-spacing:.08em; }
-  #retry { flex:0 0 auto; height:16px; padding:0 6px; font-size:9px; letter-spacing:.08em; }
-  #retry[hidden] { display:none; }
-</style>
-<div id="shell">
-  <div id="top"><span>MODEL S-99 / VHF 152.48MHz</span><span id="led"></span></div>
-  <div id="lcd"><div id="l1">STANDBY</div><div id="l2">PLACEHOLDER RECEIVER</div></div>
-  <div id="keys"><button id="ack">ACK</button><button id="snooze">SNOOZE</button><button id="log">LOG</button></div>
-  <div id="foot"><span id="foottext">FALLBACK RECEIVER</span><button id="retry" hidden>RETRY</button></div>
-</div>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>S-99 RX · Bundled</title>
+<style>/* PAGER_D1_CSS */</style>
+<body class="rx-document">
+  <div class="rx-fit">
+    <div id="shell" class="rx-d1 rx" data-host="native" data-bundled="true">
+      <span id="link-led" class="rx-lamp bad" data-lamp="link" aria-hidden="true"></span>
+      <span id="led" class="rx-lamp dim" data-lamp="op" aria-hidden="true"></span>
+      <div id="lcd" class="rx-lcd off" data-testid="lcd">
+        <div class="rx-top"><span id="link" data-testid="link">LINK LOST</span><span id="op" data-testid="op">OP ?</span></div>
+        <div id="l1" class="rx-lcd-text">STANDBY</div>
+        <div class="rx-lcd-foot"><span id="l2" data-testid="state">NO PENDING PAGES</span><span id="position"></span></div>
+        <div class="rx-lcd-actions">
+          <span id="foottext" data-testid="pending">PENDING 0</span>
+          <button type="button" id="retry" class="rx-btn ev" hidden>RETRY</button>
+          <button type="button" id="evidence" class="rx-btn ev" data-testid="evidence" hidden>EVIDENCE</button>
+        </div>
+      </div>
+      <button type="button" id="prev" class="rx-btn sm" data-key="prev" aria-label="previous page" disabled>&lt;</button>
+      <button type="button" id="ack" class="rx-btn key" data-key="ack" data-testid="ack" disabled>ACK</button>
+      <button type="button" id="snooze" class="rx-btn key" data-key="snooze" data-testid="snooze" disabled>SNOOZE</button>
+      <button type="button" id="log" class="rx-btn key" data-key="log" data-testid="log" disabled>LOG</button>
+      <button type="button" id="next" class="rx-btn sm" data-key="next" aria-label="next page" disabled>&gt;</button>
+    </div>
+  </div>
 <script>
 // Bundled fallback receiver. Same rules as the live /pager (item #23 review):
 // - Sound: native owns it. This page never asks native to ring.
@@ -66,7 +60,12 @@
   var l1 = document.getElementById("l1"), l2 = document.getElementById("l2");
   var lcd = document.getElementById("lcd"), led = document.getElementById("led");
   var foot = document.getElementById("foottext"), retryBtn = document.getElementById("retry");
-  var es = null;
+  var es = null, cursorId = null, linkOpen = false;
+  var opAt = null, opAge = null, lastEventAt = null;
+  var prevBtn = document.getElementById("prev"), nextBtn = document.getElementById("next");
+  var evidenceBtn = document.getElementById("evidence");
+  var link = document.getElementById("link"), linkLed = document.getElementById("link-led");
+  var op = document.getElementById("op"), position = document.getElementById("position");
 
   function clean(s) { return String(s || "").toUpperCase().replace(/[^A-Z0-9 \-\/:().]/g, "").replace(/\s+/g, " ").trim().slice(0, 36); }
   function reconcile(id) {
@@ -79,6 +78,7 @@
     var prev = pages[p.signalId];
     if (prev && RANK[p.state] < RANK[prev.state]) return;
     pages[p.signalId] = p;
+    if (!prev && p.state === "ringing") cursorId = null;
     reconcile(p.signalId);
   }
   function effective(p) {
@@ -116,19 +116,36 @@
       return !!(l && l.action === "log" && (l.result === "sent" || l.result === "pending-sync" || l.result === "retries-exhausted"));
     }).sort(newestFirst);
     var list = pending.concat(logs);
-    return { top: list[0] || null, count: pending.length };
+    var index = Math.max(0, list.findIndex(function (p) { return p.signalId === cursorId; }));
+    return { top: list[index] || null, count: pending.length, list: list, index: index };
   }
   function render() {
     var c = current(), p = c.top;
     var unsynced = Object.keys(local).filter(function (id) { return local[id].result !== "local-only"; }).length;
-    foot.textContent = receipt && receipt.until > Date.now()
-      ? receipt.text
-      : "FALLBACK - PENDING " + c.count + (unsynced ? " - " + unsynced + " NOT SYNCED" : "");
-    // Separate retry entry: reachable even when a real pending page is on the LCD.
+    var age = opAt !== null && opAge !== null ? Math.floor((Date.now() - opAt) / 1000) + opAge : null;
+    var linked = linkOpen && lastEventAt !== null && Date.now() - lastEventAt <= 40000;
+    link.textContent = linked ? "LINK" : "LINK LOST";
+    linkLed.className = "rx-lamp " + (linked ? "ok" : "bad");
+    op.textContent = !linked ? "OP ?" : age === null ? "OP NONE" : age > 45 ? "OP STALE" : "OP " + age + "S";
+    var operatorTone = !linked || age === null ? "dim" : age > 45 ? "warn" : "ok";
+    var activeReceipt = receipt && receipt.until > Date.now();
+    foot.textContent = "PENDING " + c.count;
     var rq = retryQueue();
     retryBtn.hidden = rq.length === 0;
     retryBtn.textContent = "RETRY " + rq.length;
-    if (!p) { l1.textContent = "STANDBY"; l2.textContent = "NO PENDING PAGES"; lcd.className = ""; led.className = ""; return; }
+    evidenceBtn.hidden = !p || !p.link;
+    prevBtn.disabled = nextBtn.disabled = c.list.length < 2;
+    position.textContent = p ? (c.index + 1) + "/" + c.list.length : "";
+    if (!p) {
+      l1.textContent = "STANDBY";
+      l2.textContent = activeReceipt ? receipt.text
+        : unsynced ? unsynced + " NOT SYNCED" : linked ? "NO PENDING PAGES" : "OFFLINE";
+      lcd.className = "rx-lcd off";
+      led.className = "rx-lamp " + operatorTone;
+      document.getElementById("ack").disabled = document.getElementById("log").disabled =
+        document.getElementById("snooze").disabled = true;
+      return;
+    }
     var st = effective(p);
     var LABEL = { "sent": " (SENT)", "local-only": " (LOCAL)", "pending-sync": " (PENDING SYNC)",
                   "retries-exhausted": " (SYNC STOPPED - PRESS AGAIN)" };
@@ -137,13 +154,14 @@
     var snoozed = st === "ringing" && (snoozedUntil[p.signalId] || 0) > Date.now();
     l1.textContent = p.code + " " + clean(p.text);
     l2.textContent = (st === "resolved" ? "LOGGED" : st === "acked" ? "ACKED - PENDING" : snoozed ? "SNOOZED" : "RINGING") + mark;
+    if (activeReceipt && !mark) l2.textContent = receipt.text;
     // In-flight write for this page: ACK and LOG are disabled until native answers.
     var busy = !!(l && l.result === "sent");
     document.getElementById("ack").disabled = busy || !canPress(p, "ack");
     document.getElementById("log").disabled = busy || !canPress(p, "log");
-    document.getElementById("snooze").disabled = st !== "ringing";
-    lcd.className = p.code === "404" || snoozed ? "amber" : "lit";
-    led.className = p.code === "911" && st === "ringing" && !snoozed ? "on" : "";
+    document.getElementById("snooze").disabled = st !== "ringing" || snoozed;
+    lcd.className = "rx-lcd " + (p.code === "404" || snoozed ? "amber" : "lit");
+    led.className = "rx-lamp " + (p.code === "911" && st === "ringing" && !snoozed ? "red" : operatorTone);
   }
 
   // ACK while ringing; LOG while not resolved. Manual retry: an exhausted mark
@@ -157,14 +175,30 @@
   function noticeFor(id, text) { notice[id] = { text: text, until: Date.now() + 5000 }; }
   function receiptFor(text) { receipt = { text: text, until: Date.now() + 5000 }; }
 
+  function liveness(data) {
+    lastEventAt = Date.now();
+    if (!data || typeof data !== "object") return;
+    var age = Date.parse(data.serverNow) - Date.parse(data.operator && data.operator.lastSeenAt);
+    opAge = Number.isFinite(age) ? Math.max(0, Math.floor(age / 1000)) : null;
+    opAt = Date.now();
+  }
+
   function connect() {
     if (!cfg || es) return;
     try {
       es = new EventSource(cfg.serverBase + "/api/stream/" + encodeURIComponent(cfg.channelId));
     } catch (e) { return; }
+    es.addEventListener("open", function () { linkOpen = true; render(); });
+    es.addEventListener("error", function () { linkOpen = false; render(); });
+    ["heartbeat", "liveness"].forEach(function (type) {
+      es.addEventListener(type, function (ev) {
+        try { liveness(JSON.parse(ev.data).liveness); render(); } catch (e) {}
+      });
+    });
     es.addEventListener("init", function (ev) {
       try {
         var j = JSON.parse(ev.data);
+        liveness(j.liveness);
         if (!Array.isArray(j.pages)) return; // spec 04: no page state; keep local records
         serverPages = true;
         var next = {};
@@ -182,13 +216,14 @@
       } catch (e) {}
     });
     es.addEventListener("page", function (ev) {
-      try { serverPages = true; merge(JSON.parse(ev.data).page); render(); } catch (e) {}
+      try { var j = JSON.parse(ev.data); liveness(j.liveness); serverPages = true; merge(j.page); render(); } catch (e) {}
     });
     es.addEventListener("signal", function (ev) {
       try {
         var j = JSON.parse(ev.data);
+        liveness(j.liveness);
         if (j.page) { serverPages = true; merge(j.page); }
-        else { var r = fromSignal(j); if (r && !pages[r.signalId]) pages[r.signalId] = r; }
+        else { var r = fromSignal(j); if (r && !pages[r.signalId]) merge(r); }
         render();
       } catch (e) {}
     });
@@ -247,7 +282,7 @@
       var p = current().top;
       if (!p) return;
       if (type === "snooze") {
-        if (effective(p) !== "ringing") return;
+        if (effective(p) !== "ringing" || (snoozedUntil[p.signalId] || 0) > Date.now()) return;
         snoozedUntil[p.signalId] = Date.now() + (cfg && cfg.channelId === "demo" ? 10000 : 900000);
       } else if (!canPress(p, type)) {
         return; // in flight, or not valid for this state
@@ -267,7 +302,21 @@
     post({ type: l.action, signalId: p.signalId }); // SENT appears only when native reports it
     render();
   });
-  l1.addEventListener("dblclick", function () { var p = current().top; if (p && p.link) post({ type: "openEvidence", url: p.link }); });
+  function browse(step) {
+    var c = current();
+    if (c.list.length < 2) return;
+    cursorId = c.list[(c.index + step + c.list.length) % c.list.length].signalId;
+    render();
+  }
+  prevBtn.addEventListener("click", function () { browse(-1); });
+  nextBtn.addEventListener("click", function () { browse(1); });
+  evidenceBtn.addEventListener("click", function () {
+    var p = current().top;
+    if (p && p.link) post({ type: "openEvidence", url: p.link });
+  });
+  render();
   setInterval(render, 1000);
 })();
 </script>
+</body>
+</html>

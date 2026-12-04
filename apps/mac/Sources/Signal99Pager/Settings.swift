@@ -1,9 +1,15 @@
 import Foundation
 
-/// The only three settings (REQ-121). Defaults per spec.
+/// Preferences shared by the status menu and app lifecycle.
 enum Settings {
     static let serverKey = "signal99.serverBaseURL"
     static let channelKey = "signal99.channelId"
+    static let showDanKey = "signal99.showDan"
+    static var showDan: Bool {
+        get { UserDefaults.standard.bool(forKey: showDanKey) }
+        set { UserDefaults.standard.set(newValue, forKey: showDanKey) }
+    }
+
     static let defaultServer = "http://127.0.0.1:8787"
     static let defaultChannel = "demo"
 

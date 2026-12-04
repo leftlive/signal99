@@ -4,6 +4,11 @@
 import type { Hono } from "hono";
 import {
   ackPage,
+  claimRing,
+  finishRing,
+  reserveRing,
+  soundMuted,
+  setSoundMuted,
   getPage,
   INSTANCE_RE,
   listPages,
@@ -44,6 +49,64 @@ export function mountPageRoutes(app: Hono, operatorToken: string | null = null):
     checkOperatorAuth(c.req.header("authorization"), operatorToken)
       ? null
       : c.json({ error: "unauthorized", message: "operator token required (Authorization: Bearer …)" }, 401);
+
+  const leases = new Map<string, { crew: number; mac: number }>();
+  const leaseFor = (channel: string) => {
+    const at = Date.now();
+    for (const [id, lease] of leases) {
+      if (Math.max(lease.crew, lease.mac) < at) leases.delete(id);
+    }
+    let lease = leases.get(channel);
+    if (!lease) {
+      if (leases.size >= 4096) return;
+      lease = { crew: 0, mac: 0 };
+      leases.set(channel, lease);
+    }
+    return lease;
+  };
+
+  app.get("/api/pages/:channelId/sound", (c) => {
+    const channel = c.req.param("channelId");
+    if (!CHANNEL_RE.test(channel)) return c.json({ error: "bad_channel" }, 400);
+    return c.json({ muted: soundMuted(channel) });
+  });
+  app.post("/api/pages/:channelId/sound", async (c) => {
+    const channel = c.req.param("channelId");
+    const data = await body(c);
+    if (!CHANNEL_RE.test(channel) || typeof data?.muted !== "boolean" ||
+        c.req.header("sec-fetch-site") === "cross-site") return c.json({ error: "bad_request" }, 400);
+    setSoundMuted(channel, data.muted);
+    await broadcast(getOrCreateChannel(channel), { type: "sound", muted: data.muted });
+    return c.json({ muted: data.muted });
+  });
+  app.post("/api/pages/:channelId/sound-presence", async (c) => {
+    const channel = c.req.param("channelId");
+    if (!CHANNEL_RE.test(channel)) return c.json({ error: "bad_channel" }, 400);
+    const value = await body(c);
+    const client = value?.client;
+    // Only native clients and the packaged Crew background publish presence.
+    if (client !== "crew" && client !== "mac") return c.json({ error: "bad_client" }, 400);
+    const lease = leaseFor(channel);
+    if (!lease) return c.json({ error: "busy" }, 429);
+    lease[client] = value?.active === false ? 0 : Date.now() + 15_000;
+    return c.json({ active: true });
+  });
+  app.post("/api/pages/:channelId/:signalId/ring", async (c) => {
+    const { channelId, signalId } = c.req.param();
+    if (!CHANNEL_RE.test(channelId) || !SIGNAL_RE.test(signalId)) return c.json({ error: "bad_id" }, 400);
+    const request = await body(c);
+    const client = request?.client;
+    if (typeof request?.reservation === "string" && typeof request.played === "boolean") {
+      return c.json({ confirmed: finishRing(channelId, signalId, request.reservation, request.played) });
+    }
+    const lease = leases.get(channelId);
+    const now = Date.now();
+    const owner = lease && lease.crew > now ? "crew" : lease && lease.mac > now ? "mac" : "web";
+    if (owner !== client) return c.json({ play: false });
+    if (request?.confirm !== true) return c.json({ play: claimRing(channelId, signalId) });
+    const reservation = reserveRing(channelId, signalId);
+    return c.json(reservation ? { play: true, reservation } : { play: false });
+  });
 
   app.get("/api/pages/:channelId", (c) => {
     const channelId = c.req.param("channelId");

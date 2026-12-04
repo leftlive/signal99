@@ -196,9 +196,10 @@
   human deletes the lock file. Release SHALL only delete a lock that still
   holds this process's token. `ledger.head`
   and `active.json` SHALL be written by temp file + rename.
-- **REQ-87**: Verification SHALL summarize the observed outcomes and
-  document how to rerun the checks (`SPEC04-VERIFICATION.md`). The public
-  release includes the summary. Raw execution records are held privately.
+- **REQ-87**: RAW RUN LOGS behind the verification report SHALL be archived
+  in the repo, redacted (home paths, LAN IPs, emails, credential-shaped
+  values) by `scripts/redact-log.mjs`, gzipped, and listed in a manifest with
+  sha256 and redaction counts (`docs/spec04-demo/raw/README.md`).
 
 - **REQ-88**: AGENT WRITES SHALL be bound to one duty through a
   single-session lease. `dispatch` SHALL open the lease only when no other

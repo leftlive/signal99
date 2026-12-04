@@ -7,6 +7,7 @@
 - [ ] 0. (Human, Kiro IDE) Run property extraction on `requirements.md`;
       save screenshots to `docs/spec07-demo/`. Optional for the CLI run;
       do it before submission.
+      Not done: the CLI run was used instead; no screenshots were taken.
 - [x] 1. Add `fast-check` as a dev dependency to `apps/server` and
       `packages/duty`; shared `SIGNAL99_PBT_RUNS` helper; one smoke
       property to prove the setup. — _REQ-143_

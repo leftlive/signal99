@@ -18,10 +18,10 @@ enum PagerPanelFlags {
     static let level: NSWindow.Level = .statusBar  // rawValue 25
     static let collectionBehavior: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
     static let styleMask: NSWindow.StyleMask = [.borderless, .nonactivatingPanel]
-    static let size = NSSize(width: 320, height: 220)
+    static let size = NSSize(width: 340, height: 230)
 
     static var description: String {
-        "level=.statusBar rawValue=\(level.rawValue) collectionBehavior=[.canJoinAllSpaces, .fullScreenAuxiliary] styleMask=[.borderless, .nonactivatingPanel] isFloatingPanel=true hidesOnDeactivate=false size=320x220"
+        "level=.statusBar rawValue=\(level.rawValue) collectionBehavior=[.canJoinAllSpaces, .fullScreenAuxiliary] styleMask=[.borderless, .nonactivatingPanel] isFloatingPanel=true hidesOnDeactivate=false size=340x230"
     }
 }
 
@@ -125,9 +125,13 @@ final class PagerNavigationGuard: NSObject, WKNavigationDelegate {
 
 @MainActor
 final class PagerPanelController {
+    static let positionKey = "signal99.pagerPosition"
     let panel: PagerPanel
     let webView: WKWebView
     let navGuard = PagerNavigationGuard()
+    private let drag = PagerDrag()
+    private var dragOrigin: NSPoint?
+    private var didDrag = false
 
     init(configuration: WKWebViewConfiguration) {
         let rect = NSRect(origin: .zero, size: PagerPanelFlags.size)
@@ -138,9 +142,8 @@ final class PagerPanelController {
         panel.collectionBehavior = PagerPanelFlags.collectionBehavior
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
-        panel.isMovableByWindowBackground = true
-        panel.backgroundColor = NSColor(calibratedRed: 0.043, green: 0.047, blue: 0.055, alpha: 1)
-        panel.isOpaque = true
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
         panel.hasShadow = true
         panel.animationBehavior = .utilityWindow
 
@@ -152,7 +155,15 @@ final class PagerPanelController {
 
         self.panel = panel
         self.webView = web
-        placeTopRight()
+        configuration.userContentController.add(drag, contentWorld: .defaultClient, name: PagerDrag.name)
+        drag.move = { [weak self] phase, delta in self?.move(phase, delta: delta) }
+        if let saved = UserDefaults.standard.array(forKey: Self.positionKey) as? [Double],
+           saved.count == 2, saved.allSatisfy(\.isFinite) {
+            panel.setFrameOrigin(NSPoint(x: saved[0], y: saved[1]))
+            fitToScreens()
+        } else {
+            placeTopRight()
+        }
         Log.line("window flags \(PagerPanelFlags.description)")
     }
 
@@ -162,6 +173,51 @@ final class PagerPanelController {
     }
 
     func hide() { panel.orderOut(nil) }
+
+    func fitToScreens() {
+        let frame = panel.frame
+        let bounds = NSScreen.screens.map(\.visibleFrame)
+        if let origin = Self.visibleOrigin(frame, in: bounds) { panel.setFrameOrigin(origin) }
+    }
+
+    static func visibleOrigin(_ frame: NSRect, in bounds: [NSRect]) -> NSPoint? {
+        func intersectionArea(_ bound: NSRect) -> CGFloat {
+            let overlap = frame.intersection(bound)
+            return overlap.isNull ? 0 : overlap.width * overlap.height
+        }
+        func distance(_ bound: NSRect) -> CGFloat {
+            let dx = max(bound.minX - frame.midX, frame.midX - bound.maxX, 0)
+            let dy = max(bound.minY - frame.midY, frame.midY - bound.maxY, 0)
+            return hypot(dx, dy)
+        }
+        let screen = bounds.max { a, b in
+            let area = intersectionArea(a), other = intersectionArea(b)
+            return area == other ? distance(a) > distance(b) : area < other
+        }
+        guard let screen else { return nil }
+        return NSPoint(x: max(screen.minX, min(frame.minX, screen.maxX - frame.width)),
+                       y: max(screen.minY, min(frame.minY, screen.maxY - frame.height)))
+    }
+
+    private func move(_ phase: String, delta: NSPoint) {
+        if phase == "start" {
+            dragOrigin = panel.frame.origin
+            didDrag = false
+            return
+        }
+        guard let origin = dragOrigin else { return }
+        if phase == "move" || (phase == "end" && (didDrag || hypot(delta.x, delta.y) >= 4)) {
+            panel.setFrameOrigin(NSPoint(x: origin.x + delta.x, y: origin.y + delta.y))
+            didDrag = true
+        }
+        if phase == "end" || phase == "cancel" {
+            dragOrigin = nil
+            guard didDrag else { return }
+            fitToScreens()
+            let origin = panel.frame.origin
+            UserDefaults.standard.set([Double(origin.x), Double(origin.y)], forKey: Self.positionKey)
+        }
+    }
 
     private func placeTopRight() {
         guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }

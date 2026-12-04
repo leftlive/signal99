@@ -1,0 +1,95 @@
+{
+  "name": "signal99",
+  "version": "0.2.1",
+  "displayName": "SIGNAL-99 Pager",
+  "description": "Open SIGNAL-99 from the Crew sidebar. Dead-Line Dan helps filter routine updates and pages you for decisions, incidents, and selected milestones.",
+  "configuration": [
+    "Open SIGNAL-99 in the sidebar and connect a triage client.",
+    "Verify triage and delivery with two sample events, then ACK the blocker.",
+    "Manage the desktop pager and Dead-Line Dan in Settings."
+  ],
+  "author": "leftlive",
+  "license": "MIT",
+  "iconPath": "ui/pager-icon.png",
+  "defaultEnabled": false,
+  "minKiroCrewVersion": "0.14.1",
+  "platform": {
+    "os": [
+      "macos",
+      "linux"
+    ]
+  },
+  "agents": [
+    "agents/signal99-pager-sender.json"
+  ],
+  "skills": [
+    "skills/signal99"
+  ],
+  "permissions": {
+    "storage": true,
+    "api": [
+      "/api/agents/detail/signal99-pager-sender"
+    ],
+    "chatLaunch": {
+      "keyPrefix": "signal99-pager-",
+      "agents": [
+        "signal99-pager-sender"
+      ]
+    }
+  },
+  "ui": {
+    "entry": "exchange.mjs",
+    "pages": [
+      {
+        "route": "/apps/signal99",
+        "label": "SIGNAL-99",
+        "iconUrl": "pager-icon.png"
+      }
+    ]
+  },
+  "backend": {
+    "type": "node",
+    "entryPoint": "backend.mjs",
+    "port": "auto",
+    "healthCheck": "/api/health",
+    "webOrigin": true,
+    "signedPrincipal": true
+  },
+  "desktop": {
+    "windows": [
+      {
+        "id": "background",
+        "entry": "receiver-background.mjs",
+        "kind": "background",
+        "openOnEnable": true
+      },
+      {
+        "id": "dan",
+        "entry": "dan-overlay.mjs",
+        "kind": "overlay",
+        "displays": "all"
+      },
+      {
+        "id": "receiver",
+        "entry": "dan-receiver.mjs",
+        "kind": "panel",
+        "width": 340,
+        "height": 248,
+        "position": "bottom-right",
+        "transparent": true
+      }
+    ],
+    "shortcuts": [
+      {
+        "id": "toggle-dan",
+        "accelerator": "CommandOrControl+Alt+D",
+        "window": "dan"
+      },
+      {
+        "id": "show-receiver",
+        "accelerator": "CommandOrControl+Alt+P",
+        "window": "receiver"
+      }
+    ]
+  }
+}

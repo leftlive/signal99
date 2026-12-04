@@ -4,6 +4,7 @@
 // to SIGNAL99_STATE_FILE (temp file + rename), loaded at boot.
 
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import type { SignalRecord } from "./store.js";
 
 export type PageState = "ringing" | "acked" | "resolved";
@@ -16,9 +17,12 @@ export type PageRecord = {
   text: string;
   link?: string;
   source: string;
+  demonstration?: true;
   receivedAt: string;
   state: PageState;
   ackedAt?: string;
+  rangAt?: string;
+  ringingAt?: string;
   resolvedAt?: string;
   resolution?: Resolution;
 };
@@ -29,11 +33,12 @@ export type WorkerEvent = { kind: "worker-stop"; agent: string; dutyId?: string;
 type ChannelPages = {
   pages: Map<string, PageRecord>;
   pendingDedup: Map<string, PendingDedup>;
+  muted?: boolean;
   operator?: Presence;
   lastWorker?: WorkerEvent;
 };
 
-type PendingDedup = { key: string; signalId: string; triage?: SignalRecord["triage"] };
+type PendingDedup = { key: string; signalId: string; triage?: SignalRecord["triage"]; delivery?: SignalRecord["delivery"] };
 
 export const MAX_RESOLVED = 50;
 export const MAX_PENDING = 500;
@@ -42,6 +47,8 @@ export const PRESENCE_FRESH_MS = 45_000;
 const store = new Map<string, ChannelPages>();
 let stateFile: string | null = null;
 let now: () => Date = () => new Date();
+const ringReservations = new Map<string, { token: string; expires: number }>();
+const RING_RESERVATION_MS = 8_000;
 
 /** Test hook. */
 export function _setClock(fn: () => Date): void {
@@ -50,6 +57,7 @@ export function _setClock(fn: () => Date): void {
 
 export function resetPages(): void {
   store.clear();
+  ringReservations.clear();
 }
 
 function ch(channelId: string): ChannelPages {
@@ -65,13 +73,18 @@ export function isPending(p: PageRecord): boolean {
   return p.state !== "resolved";
 }
 
-export function findPendingPageByDedupKey(channelId: string, key: string) {
+export function findPageReceiptByDedupKey(channelId: string, key: string, explicit: boolean) {
   const channel = store.get(channelId);
   if (!channel) return undefined;
   for (const entry of channel.pendingDedup.values()) {
     if (entry.key !== key) continue;
+    // Unmarked NAS v1 pages have no analysis metadata and retain operator retry behavior.
+    const delivery = entry.delivery ?? (!entry.triage || entry.triage.mode === "explicit" ? "explicit" : "ordinary");
+    if ((delivery === "explicit") !== explicit) continue;
     const page = channel.pages.get(entry.signalId);
-    if (page && isPending(page)) return { page, triage: entry.triage };
+    if (entry.delivery === "explicit" || (page && isPending(page))) {
+      return { signalId: entry.signalId, page, triage: entry.triage };
+    }
   }
   return undefined;
 }
@@ -79,9 +92,12 @@ export function findPendingPageByDedupKey(channelId: string, key: string) {
 function evict(c: ChannelPages): void {
   const resolved = [...c.pages.values()].filter((p) => !isPending(p)).sort((a, b) => (a.resolvedAt! < b.resolvedAt! ? -1 : 1));
   const pendingCount = c.pages.size - resolved.length;
-  let excess = resolved.length - MAX_RESOLVED;
+  let excess = Math.max(0, resolved.length - MAX_RESOLVED);
   if (pendingCount + resolved.length > MAX_PENDING + MAX_RESOLVED) excess = Math.max(excess, resolved.length);
-  for (let i = 0; i < excess; i++) c.pages.delete(resolved[i]!.signalId);
+  for (const page of resolved.slice(0, excess)) {
+    c.pages.delete(page.signalId);
+    if (c.pendingDedup.get(page.signalId)?.delivery !== "explicit") c.pendingDedup.delete(page.signalId);
+  }
 }
 
 /** REQ-90: called by ingest for PASS signals only. Idempotent per signal id. */
@@ -97,17 +113,67 @@ export function createPage(sig: SignalRecord): PageRecord | null {
     text: sig.triage.pager_text,
     source: sig.source,
     receivedAt: sig.receivedAt,
+    ringingAt: now().toISOString(),
     state: "ringing",
   };
+  if (sig.demonstration) p.demonstration = true;
   if (sig.link) p.link = sig.link;
+  const previousPages = new Map(c.pages);
+  const previousDedup = new Map(c.pendingDedup);
   c.pages.set(sig.id, p);
-  if (sig.dedupKey) c.pendingDedup.set(sig.id, { key: sig.dedupKey, signalId: sig.id, triage: sig.triage });
+  if (sig.dedupKey) c.pendingDedup.set(sig.id, { key: sig.dedupKey, signalId: sig.id, triage: sig.triage, delivery: sig.delivery });
   evict(c);
-  persist();
+  try { persist(); } catch (error) {
+    c.pages = previousPages;
+    c.pendingDedup = previousDedup;
+    throw error;
+  }
   return p;
 }
 
 export type Transition = { ok: true; page: PageRecord; changed: boolean } | { ok: false; status: 400 | 404; message: string };
+
+export function soundMuted(channelId: string) {
+  return store.get(channelId)?.muted ?? false;
+}
+
+export function setSoundMuted(channelId: string, muted: boolean) {
+  const channel = ch(channelId);
+  const previous = channel.muted;
+  channel.muted = muted;
+  try { persist(); } catch (error) { channel.muted = previous; throw error; }
+}
+
+export function claimRing(channelId: string, signalId: string): boolean {
+  const token = reserveRing(channelId, signalId);
+  return token !== undefined && finishRing(channelId, signalId, token, true);
+}
+
+export function reserveRing(channelId: string, signalId: string): string | undefined {
+  const page = getPage(channelId, signalId);
+  if (!page || page.state !== "ringing" || page.rangAt || soundMuted(channelId)) return;
+  const at = now().getTime();
+  for (const [key, reservation] of ringReservations) if (reservation.expires <= at) ringReservations.delete(key);
+  const key = channelId + "/" + signalId;
+  if (ringReservations.has(key)) return;
+  const token = randomUUID();
+  ringReservations.set(key, { token, expires: at + RING_RESERVATION_MS });
+  return token;
+}
+
+export function finishRing(channelId: string, signalId: string, token: string, played: boolean): boolean {
+  const key = channelId + "/" + signalId;
+  if (ringReservations.get(key)?.token !== token) return false;
+  const page = getPage(channelId, signalId);
+  if (!played || !page || page.state !== "ringing" || page.rangAt) {
+    ringReservations.delete(key);
+    return true;
+  }
+  page.rangAt = now().toISOString();
+  try { persist(); } catch (error) { delete page.rangAt; throw error; }
+  ringReservations.delete(key);
+  return true;
+}
 
 /** REQ-91: ringing → acked. Idempotent; never resolves. */
 export function ackPage(channelId: string, signalId: string): Transition {
@@ -116,7 +182,7 @@ export function ackPage(channelId: string, signalId: string): Transition {
   if (p.state !== "ringing") return { ok: true, page: p, changed: false };
   p.state = "acked";
   p.ackedAt = now().toISOString();
-  persist();
+  try { persist(); } catch (error) { p.state = "ringing"; delete p.ackedAt; throw error; }
   return { ok: true, page: p, changed: true };
 }
 
@@ -129,13 +195,18 @@ export function resolvePage(channelId: string, signalId: string, resolution: unk
   const p = c?.pages.get(signalId);
   if (!c || !p) return { ok: false, status: 404, message: "no such page in this channel" };
   if (p.state === "resolved") return { ok: true, page: p, changed: false };
-  p.state = "resolved";
-  p.resolvedAt = now().toISOString();
-  p.resolution = resolution;
-  c.pendingDedup.delete(signalId);
+  const previousPages = new Map(c.pages);
+  const previousDedup = new Map(c.pendingDedup);
+  const resolved: PageRecord = { ...p, state: "resolved", resolvedAt: now().toISOString(), resolution };
+  c.pages.set(signalId, resolved);
+  if (c.pendingDedup.get(signalId)?.delivery !== "explicit") c.pendingDedup.delete(signalId);
   evict(c);
-  persist();
-  return { ok: true, page: p, changed: true };
+  try { persist(); } catch (error) {
+    c.pages = previousPages;
+    c.pendingDedup = previousDedup;
+    throw error;
+  }
+  return { ok: true, page: resolved, changed: true };
 }
 
 /** REQ-102: resolve pending pages whose link points at one duty's evidence in this channel. */
@@ -172,10 +243,11 @@ export function pagesForDuty(channelId: string, dutyId: string): PageRecord[] {
 
 /** Pending first (newest first), then resolved (newest first). */
 export function listPages(channelId: string): PageRecord[] {
-  const all = [...(store.get(channelId)?.pages.values() ?? [])];
+  const all = [...(store.get(channelId)?.pages.values() ?? [])].reverse();
   const key = (p: PageRecord) => p.resolvedAt ?? p.receivedAt;
-  const pending = all.filter(isPending).sort((a, b) => (a.receivedAt < b.receivedAt ? 1 : -1));
-  const resolved = all.filter((p) => !isPending(p)).sort((a, b) => (key(a) < key(b) ? 1 : -1));
+  const desc = (a: string, b: string) => (a === b ? 0 : a < b ? 1 : -1);
+  const pending = all.filter(isPending).sort((a, b) => desc(a.receivedAt, b.receivedAt));
+  const resolved = all.filter((p) => !isPending(p)).sort((a, b) => desc(key(a), key(b)));
   return [...pending, ...resolved];
 }
 
@@ -184,7 +256,7 @@ export function getPage(channelId: string, signalId: string): PageRecord | undef
 }
 
 export function pendingCount(channelId: string): number {
-  return listPages(channelId).filter(isPending).length;
+  return listPages(channelId).filter((page) => !page.demonstration && isPending(page)).length;
 }
 
 // ---------------------------------------------------------------- presence (REQ-98)
@@ -233,6 +305,7 @@ export function liveness(channelId: string): LivenessSnapshot {
 type FileShape = { version: 1; channels: Record<string, {
   pages: Array<PageRecord & { dedupKey?: string }>;
   pendingDedup?: PendingDedup[];
+  muted?: boolean;
   operator?: Presence;
   lastWorker?: WorkerEvent;
 }> };
@@ -253,8 +326,13 @@ export function configurePersistence(file: string | undefined): void {
     }
     for (const entry of v.pendingDedup ?? []) {
       const page = c.pages.get(entry.signalId);
-      if (page && isPending(page)) c.pendingDedup.set(entry.signalId, entry);
+      if (entry.delivery !== "explicit" && (!page || !isPending(page))) continue;
+      const triage = entry.triage;
+      const restored = triage?.decision === "PASS" && !["kiro", "claude", "codex", "explicit"].includes(triage.mode)
+        ? { ...triage, mode: "recorded" as const } : triage;
+      c.pendingDedup.set(entry.signalId, { ...entry, triage: restored });
     }
+    if (typeof v.muted === "boolean") c.muted = v.muted;
     if (v.operator) c.operator = v.operator;
     if (v.lastWorker) c.lastWorker = v.lastWorker;
   }
@@ -267,11 +345,12 @@ function persist(): void {
     out.channels[id] = {
       pages: [...c.pages.values()],
       pendingDedup: c.pendingDedup.size ? [...c.pendingDedup.values()] : undefined,
+      muted: c.muted,
       operator: c.operator,
       lastWorker: c.lastWorker,
     };
   }
   const tmp = `${stateFile}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify(out));
+  writeFileSync(tmp, JSON.stringify(out), { mode: 0o600 });
   renameSync(tmp, stateFile);
 }

@@ -1,5 +1,9 @@
 # Spec 02 — Pager UI & Audio: Requirements
 
+> **Status (2026-12): superseded in part.** Gemini triage and the local keyword fallback described here were removed in `4bd3abc` ("feat: route inbound triage through the restricted Kiro Agent"). Inbound triage now runs on the one client bound to the instance (Kiro by default, or Claude Code / Codex CLI), with no tools and no third-party API key. See `.kiro/steering/architecture-guards.md` and `.kiro/specs/08-release-hardening/`.
+>
+> Superseded here: the `LLM` / `LOCAL FALLBACK` run-mode badge and the `LOCAL FALLBACK` pager corner (REQ-47). The pager shell is now the D1 shell; see `.kiro/steering/design-system.md`.
+
 > The display side of SIGNAL-99. Everything the operator sees and touches:
 > the Pager Unit (dot-matrix LCD + three physical keys), the switchboard
 > console, the Noise Graveyard, the Chaos Simulator panel, Web Audio beeps,

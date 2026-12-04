@@ -1,5 +1,9 @@
 # Spec 03 — MCP + Webhook Bridge: Design
 
+> **Status (2026-12): superseded in part.** Gemini triage and the local keyword fallback described here were removed in `4bd3abc` ("feat: route inbound triage through the restricted Kiro Agent"). Inbound triage now runs on the one client bound to the instance (Kiro by default, or Claude Code / Codex CLI), with no tools and no third-party API key. See `.kiro/steering/architecture-guards.md` and `.kiro/specs/08-release-hardening/`.
+>
+> Superseded here: the `mode: "local-fallback"` value in the example response (line 67), and the deployed demo on a Fly.io/Railway channel URL (line 135). There is no hosted deployment; local runs use the loopback address.
+
 ## Why this shape
 
 The honest problem: `POST /api/signal` returns `202 {queued: true}` and the

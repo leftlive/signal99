@@ -1,5 +1,11 @@
 # Spec 05 — Trust & Resume: Design
 
+> **Status (2026-12): superseded in part.** Gemini triage and the local keyword fallback described here were removed in `4bd3abc` ("feat: route inbound triage through the restricted Kiro Agent"). Inbound triage now runs on the one client bound to the instance (Kiro by default, or Claude Code / Codex CLI), with no tools and no third-party API key. See `.kiro/steering/architecture-guards.md` and `.kiro/specs/08-release-hardening/`.
+>
+> Superseded here: the health `ai` object with `lastOutcome: "fallback"` and `mode === "llm"`, the `AI` / `RULE` / `AI ERR` header states, and the `SIGNAL99_GEMINI_ENDPOINT` browser-test mock (lines 186-198). Health now reports the bound client and its setup state.
+
+> Historical sprint record. Current inbound triage uses the restricted Kiro Agent and persistent queue described in the repository README.
+
 ## Why this shape
 
 Trust after a break depends on two things: the pager not lying, and

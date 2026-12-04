@@ -15,6 +15,8 @@ export type PagerPage = {
   source: string;
   receivedAt: string;
   state: PageState;
+  ackedAt?: string;
+  demonstration?: true;
   resolution?: "done" | "logged";
 };
 
@@ -33,6 +35,10 @@ export function hostOf(search: string, hasNativeBridge: boolean): Host {
   return new URLSearchParams(search).get("embed") === "1" ? "embed" : "web";
 }
 
+export function channelLabel(channel: string): string {
+  return channel === "demo" ? "Default channel" : channel;
+}
+
 export const CHANNEL_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** `?ch=` (Spec 06) or `?channel=` (console); invalid → "demo". */
@@ -42,8 +48,13 @@ export function channelOf(search: string): string {
   return CHANNEL_RE.test(c) ? c : "demo";
 }
 
+function compareNewestFirst(a: PagerPage, b: PagerPage): number {
+  if (a.receivedAt !== b.receivedAt) return a.receivedAt < b.receivedAt ? 1 : -1;
+  return 0;
+}
+
 export function pendingPages(pages: PagerPage[]): PagerPage[] {
-  return pages.filter((p) => p.state !== "resolved").sort((a, b) => (a.receivedAt < b.receivedAt ? 1 : -1));
+  return pages.filter((p) => p.state !== "resolved").sort(compareNewestFirst);
 }
 
 /**
@@ -85,6 +96,59 @@ export function cursorAfter(prevId: string | null, pending: PagerPage[]): number
   return i === -1 ? 0 : i;
 }
 
+export type PagerViewState = {
+  pages: PagerPage[];
+  cursorId: string | null;
+  initialized: boolean;
+};
+
+export function initialPagerState(): PagerViewState {
+  return { pages: [], cursorId: null, initialized: false };
+}
+
+/**
+ * Apply a single incoming page update (SSE `signal` / `page`, or ACK/LOG response).
+ * A brand-new ringing page immediately takes the LCD focus even if the user was
+ * browsing or parked on an older ringing/acked page. State transitions on an
+ * existing page (ACK/LOG) keep the current cursor.
+ */
+export function receivePage(state: PagerViewState, incoming: PagerPage): PagerViewState {
+  const prev = state.pages.find((p) => p.signalId === incoming.signalId);
+  const pages = upsert(state.pages, incoming);
+  const isNewRinging = !prev && incoming.state === "ringing";
+  return {
+    ...state,
+    pages,
+    cursorId: isNewRinging ? incoming.signalId : state.cursorId,
+  };
+}
+
+/**
+ * Apply an SSE `init` snapshot.
+ * First init keeps default cursor (newest pending, index 0).
+ * Reconnect init focuses the newest brand-new ringing page if any arrived while
+ * disconnected; otherwise it keeps the user's current cursor untouched.
+ */
+export function receiveInit(state: PagerViewState, snapshot: PagerPage[]): PagerViewState {
+  const prevIds = new Set(state.pages.map((p) => p.signalId));
+  const pages = applyInit(state.pages, snapshot);
+  let cursorId = state.cursorId;
+  if (state.initialized) {
+    const newlyRinging = pendingPages(pages.filter((p) => !prevIds.has(p.signalId) && p.state === "ringing"));
+    if (newlyRinging.length > 0) cursorId = newlyRinging[0]!.signalId;
+  }
+  return { pages, cursorId, initialized: true };
+}
+
+/** Manual memory browse (< / >) moves the cursor across pending pages. */
+export function browseCursor(state: PagerViewState, step: number): PagerViewState {
+  const pending = pendingPages(state.pages);
+  if (pending.length < 2) return state;
+  const idx = cursorAfter(state.cursorId, pending);
+  const nextIdx = (idx + step + pending.length) % pending.length;
+  return { ...state, cursorId: pending[nextIdx]!.signalId };
+}
+
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
 
 /** Same scheme and port, and the same host; loopback names count as one host (the duty CLI writes localhost). */
@@ -117,6 +181,11 @@ export function evidenceOf(p: PagerPage | undefined, channel: string, pageOrigin
     if (!sameServer(url, origin)) return null;
   }
   return href;
+}
+
+export function crewReceiptOf(page: PagerPage | undefined, channel: string): string | undefined {
+  if (!page || page.channelId !== channel || !CHANNEL_RE.test(channel) || !/^sig_[a-z0-9]+_\d+$/.test(page.signalId)) return undefined;
+  return `/crew/receipt/${encodeURIComponent(channel)}/${encodeURIComponent(page.signalId)}`;
 }
 
 /** A page rings once, when first seen as ringing (not on every re-render or reconnect). */

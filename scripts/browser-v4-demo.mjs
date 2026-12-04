@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Isolated browser regression for a fresh scripts/v4-demo.mjs instance.
 import assert from "node:assert/strict";
+import { waitForTriage } from "./fixtures/wait-for-triage.mjs";
 import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
@@ -68,8 +69,7 @@ try {
   const response = await sent;
   assert.equal(response.status(), 202);
   const { id, triage } = await response.json();
-  assert.equal(triage.urgency_code, "200");
-  assert.equal(triage.mode, "local-fallback");
+  assert.equal(triage.decision, "PENDING");
   const wire = judge.locator(`[data-signal-id="${id}"]`);
   await wire.getByText("RINGING").waitFor();
   const telegram = "200 SLUG FIX COMPLETE: TESTS GREEN";
@@ -109,8 +109,9 @@ try {
   await tab.getByText("NO PENDING PAGES").waitFor();
 
   const release = judge.getByRole("radio", { name: "RELEASE", exact: true });
+  await judge.getByRole("radio", { name: "DEEP", exact: true }).click();
+  await judge.waitForFunction(() => document.querySelector('[role="radio"][aria-checked="true"]')?.textContent === "DEEP");
   await release.click();
-  await judge.getByRole("button", { name: "Activate shift" }).click();
   await judge.waitForFunction(() => document.querySelector('[role="radio"][aria-checked="true"]')?.textContent === "RELEASE");
   const rules = await context.request.get(new URL("/api/rules/demo", server).href);
   assert.match((await rules.json()).rules.directive, /deployment milestones/);
@@ -118,11 +119,11 @@ try {
   await judge.waitForFunction(() => document.querySelector('[role="radio"][aria-checked="true"]')?.textContent === "ON-CALL");
   assert.equal(await judge.locator(":focus").textContent(), "ON-CALL");
   await judge.getByRole("button", { name: "Connect" }).click();
-  await judge.getByRole("dialog").getByText("HTTP webhook").waitFor();
+  await judge.getByRole("dialog").getByText("Verify inbound triage").waitFor();
   await judge.keyboard.press("Escape");
   await judge.getByRole("button", { name: "Stage", exact: true }).click();
-  await judge.getByRole("button", { name: "Play simulated sprite timeline" }).click();
-  await judge.getByText("SIMULATED MOTION").waitFor();
+  await judge.getByRole("button", { name: "Preview pose" }).click();
+  await judge.getByText("SCRIPTED POSE PREVIEW").waitFor();
   assert.equal(new URL(judge.url()).searchParams.get("stage"), "1");
   assert.equal(await judge.getByRole("button", { name: "Connect" }).isVisible(), false);
   assert.equal(await judge.locator(".judge-strip").count(), 0);
@@ -133,6 +134,42 @@ try {
   const live = await context.newPage();
   await live.goto(new URL("/?channel=live-test", server).href);
   await live.getByText("LIVE WEBHOOK").waitFor();
+  assert.equal(await live.locator(".judge-strip").count(), 0);
+  await live.waitForFunction(() => document.querySelector('[role="radio"][aria-checked="true"]')?.textContent === "DEEP");
+  const batch = ["production outage", "approval needed", "deploy complete", "001 CALL ME", "lunch today"];
+  const shiftResults = {};
+  for (const shift of ["DEEP", "RELEASE", "ON-CALL"]) {
+    await live.getByRole("radio", { name: shift, exact: true }).click();
+    await live.waitForFunction((label) => document.querySelector('[role="radio"][aria-checked="true"]')?.textContent === label, shift);
+    shiftResults[shift] = [];
+    for (const content of batch) {
+      const response = await context.request.post(new URL("/api/signal/live-test", server).href, {
+        data: { source: "webhook/test", content },
+      });
+      assert.equal(response.status(), 202);
+      const { id } = await response.json();
+      const { triage } = await waitForTriage(server, "live-test", id);
+      if (triage.decision === "PASS") {
+        const resolve = await context.request.post(new URL(`/api/pages/live-test/${id}/resolve`, server).href, { data: { resolution: "logged" } });
+        assert.equal(resolve.status(), 200);
+      }
+      shiftResults[shift].push([triage.urgency_code, triage.decision]);
+    }
+    assert.deepEqual(shiftResults[shift], [
+      ["911", "PASS"], ["404", "PASS"], ["200", shift === "RELEASE" ? "PASS" : "DROP"], ["001", shift === "ON-CALL" ? "PASS" : "DROP"], ["001", "DROP"],
+    ]);
+  }
+  await live.locator("iframe").contentFrame().getByText("NO PENDING PAGES").waitFor();
+  await live.getByRole("button", { name: "Connect" }).click();
+  const connection = live.getByRole("dialog");
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: server.origin });
+  await connection.getByRole("button", { name: "Copy", exact: true }).last().click();
+  await connection.getByRole("button", { name: "Copied", exact: true }).waitFor();
+  assert.equal(await live.evaluate(() => navigator.clipboard.readText()),
+    `SIGNAL99_WEBHOOK_URL=${server.origin}/api/signal/live-test`);
+  await live.keyboard.press("Escape");
+  await live.getByRole("radio", { name: "RELEASE", exact: true }).click();
+  await live.waitForFunction(() => document.querySelector('[role="radio"][aria-checked="true"]')?.textContent === "RELEASE");
   const externalSignal = await context.request.post(new URL("/api/signal/live-test", server).href, {
     data: { source: "webhook/test", content: "Production check complete" },
   });
@@ -140,6 +177,16 @@ try {
   const liveSignal = await externalSignal.json();
   await live.locator(`[data-signal-id="${liveSignal.id}"]`).getByText("Production check complete").waitFor();
   await live.locator("iframe").contentFrame().getByText("200 PRODUCTION CHECK COMPLETE").waitFor();
+  await live.goto(server.href);
+  await live.getByText("Default channel", { exact: true }).waitFor();
+  assert.equal(await live.locator(".judge-strip").count(), 0);
+  assert.equal(await live.locator("iframe").getAttribute("src"), "/pager?ch=demo&embed=1");
+  await live.getByRole("button", { name: "Connect" }).click();
+  await live.getByRole("dialog").getByRole("button", { name: "Copy", exact: true }).last().click();
+  await live.getByRole("button", { name: "Copied", exact: true }).waitFor();
+  assert.equal(await live.evaluate(() => navigator.clipboard.readText()),
+    `SIGNAL99_WEBHOOK_URL=${server.origin}/api/signal/demo`);
+  await live.screenshot({ path: join(output, "06-default-connect.png") });
   await Promise.all([live.close(), tab.close(), card.close()]);
   const legacyRules = [
     { directive: "  Quiet manual shift.  ", active: false },
@@ -155,7 +202,7 @@ try {
     await judge.getByRole("button", { name: "Activate shift" }).click();
     await judge.waitForFunction(() => document.querySelector('[role="radio"][aria-checked="true"]')?.textContent === "DEEP");
     await judge.reload();
-    await judge.getByRole("button", { name: "Start shift" }).click();
+    await judge.getByRole("button", { name: "Shift rules" }).click();
     await judge.getByRole("button", { name: "Restore previous directive" }).click();
     await judge.getByRole("dialog").waitFor({ state: "hidden" });
     assert.deepEqual((await (await context.request.get(ruleUrl)).json()).rules, savedRule);
@@ -166,7 +213,7 @@ try {
   assert.equal(await judge.locator(".judge-strip").count(), 0);
   assert.deepEqual(external, []);
   assert.deepEqual(errors, []);
-  console.log(JSON.stringify({ id, telegram, geometry, receiver: "embed + standalone", finalState: "done", liveSignal: liveSignal.id, external, errors, screenshots: output }, null, 2));
+  console.log(JSON.stringify({ id, telegram, geometry, receiver: "embed + standalone", finalState: "done", liveSignal: liveSignal.id, shiftResults, external, errors, screenshots: output }, null, 2));
 } finally {
   await browser.close();
 }

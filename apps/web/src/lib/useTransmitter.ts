@@ -6,13 +6,14 @@ import { applyInit, upsert, type PagerPage } from "./pagerModel";
 export type Signal = {
   id: string;
   source: string;
+  demonstration?: true;
   content: string;
   receivedAt: string;
   triage: {
-    decision: "PASS" | "DROP";
+    decision: "PASS" | "DROP" | "PENDING";
     urgency_code: PagerPage["code"];
     reason: string;
-    mode: "llm" | "local-fallback";
+    mode: "kiro" | "claude" | "codex" | "explicit" | "recorded" | "pending";
   };
 };
 export type Rules = { directive: string; active: boolean };
@@ -24,12 +25,14 @@ type StreamEvent = {
   page?: PagerPage;
   liveness?: ServerLiveness;
   health?: unknown;
+  muted?: boolean;
 };
 
 export const streamLimit = 50;
 
-export function useTransmitter(channel: string, onSignal: (signal: Signal) => void) {
+export function useTransmitter(channel: string, onSignal?: (signal: Signal) => void, enabled = true) {
   const [signals, setSignals] = useState<Signal[]>([]);
+  const [muted, setMuted] = useState(false);
   const [pages, setPages] = useState<PagerPage[]>([]);
   const [rules, setRules] = useState<Rules>();
   const [health, setHealth] = useState<Health | null>(null);
@@ -39,6 +42,7 @@ export function useTransmitter(channel: string, onSignal: (signal: Signal) => vo
   const [now, setNow] = useState(Date.now);
 
   useEffect(() => {
+    if (!enabled) return;
     const stream = new EventSource(`/api/stream/${channel}`);
     stream.onerror = () => setConnected(false);
     const receive = (event: MessageEvent<string>) => {
@@ -49,8 +53,9 @@ export function useTransmitter(channel: string, onSignal: (signal: Signal) => vo
       setHealth((prev) => nextHealth(prev, data));
       if (data.liveness) setLive({ snapshot: data.liveness, at });
 
+      if (data.rules) setRules(data.rules);
+      if ((event.type === "init" || event.type === "sound") && typeof data.muted === "boolean") setMuted(data.muted);
       if (event.type === "init") {
-        setRules(data.rules);
         setSignals([...(data.signals ?? [])].reverse());
         setPages((prev) => applyInit(prev, data.pages ?? []));
         setConnected(true);
@@ -62,10 +67,10 @@ export function useTransmitter(channel: string, onSignal: (signal: Signal) => vo
       if (data.signal) {
         const signal = data.signal;
         setSignals((prev) => [signal, ...prev.filter((row) => row.id !== signal.id)].slice(0, streamLimit));
-        onSignal(signal);
+        onSignal?.(signal);
       }
     };
-    for (const event of ["init", "signal", "page", "heartbeat", "liveness"]) {
+    for (const event of ["init", "signal", "page", "heartbeat", "liveness", "rules", "health", "sound"]) {
       stream.addEventListener(event, receive);
     }
     const tick = setInterval(() => setNow(Date.now()), 1000);
@@ -73,11 +78,11 @@ export function useTransmitter(channel: string, onSignal: (signal: Signal) => vo
       clearInterval(tick);
       stream.close();
     };
-  }, [channel, onSignal]);
+  }, [channel, onSignal, enabled]);
 
   const standby = computeStandby(
     connected, lastEvent, live?.snapshot ?? null, live?.at ?? null, now,
-    pages.filter((page) => page.state !== "resolved").length,
+    pages.filter((page) => !page.demonstration && page.state !== "resolved").length,
   );
-  return { signals, pages, rules, setRules, health, standby, worker: live?.snapshot.lastWorker };
+  return { signals, pages, rules, setRules, health, standby, muted, worker: live?.snapshot.lastWorker };
 }

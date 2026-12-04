@@ -23,17 +23,17 @@
       profile hooks. Tests; real Kiro run. — _REQ-104–106_
 - [x] 8. Health `ai` block and AI/RULE/AI ERR badge. Tests. — _REQ-107_
 - [x] 9. Real end-to-end in Kiro and Chrome (AC-14 to AC-20);
-      [public verification summary](../../../SPEC05-VERIFICATION.md).
-- [x] 10. Review: operator token for presence and
+      `SPEC05-VERIFICATION.md`; redacted raw logs.
+- [x] 10. Independent review of `81bb8bb`: operator token for presence and
       worker events, readers unchanged, loopback bind by default; health on
       SSE init/heartbeat/signal; loopback-only mock model endpoint; a real
       Chrome test of success → fallback → recovery on one open stream.
       — _REQ-98a, REQ-107_
-- [x] 11. Review: operator token file boundary (controlled
+- [x] 11. Review of `604f59d`: operator token file boundary (controlled
       root, no symlink or hard-link aliases, permissions, no workspace
       overlap, checked before read/create), one shared resolver for server,
       MCP and hooks. — _REQ-98a_
-- [x] 12. Review: trusted workspace roots (module-anchored repo
+- [x] 12. Review of `d566645`: trusted workspace roots (module-anchored repo
       root, so npm sub-package starts are covered) checked before any root
       access; any credential I/O error is redacted and disables only operator
       writes. — _REQ-98a_

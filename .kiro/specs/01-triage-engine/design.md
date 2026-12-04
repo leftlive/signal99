@@ -1,5 +1,11 @@
 # Spec 01 — Triage Engine: Design
 
+> **Status (2026-12): superseded in part.** Gemini triage and the local keyword fallback described here were removed in `4bd3abc` ("feat: route inbound triage through the restricted Kiro Agent"). Inbound triage now runs on the one client bound to the instance (Kiro by default, or Claude Code / Codex CLI), with no tools and no third-party API key. See `.kiro/steering/architecture-guards.md` and `.kiro/specs/08-release-hardening/`.
+>
+> Superseded here: the Gemini Flash provider choice, the 4 s timeout and key-missing rows of the failure table, the deterministic fallback engine, and the `mode: "llm" | "local-fallback"` values in the examples. A failed or invalid reply now leaves the signal `pending` for retry; it is not re-decided by rules.
+
+> Historical sprint record. Current inbound triage uses the restricted Kiro Agent and persistent queue described in the repository README.
+
 ## Data flow (one-way pipe)
 
 ```

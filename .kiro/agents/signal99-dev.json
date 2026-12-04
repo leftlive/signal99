@@ -1,7 +1,7 @@
 {
   "name": "signal99-dev",
   "description": "SIGNAL-99 development profile (not for duty work). Same as a normal coding session, plus a Stop hook that runs the fixed quick regression after each turn. Never pages.",
-  "prompt": "You are a coding assistant working on the SIGNAL-99 repository. Follow the steering files. Do not call page_user.",
+  "prompt": "You are a coding assistant working on the SIGNAL-99 repository. Follow AGENTS.md and the steering files. Do not call page_user.",
   "model": "claude-sonnet-5.5",
   "tools": [
     "read",
@@ -32,7 +32,12 @@
           "apps/**",
           "packages/**",
           "scripts/**",
-          "docs/**"
+          "docs/**",
+          "crew-app/**",
+          "skills/**",
+          ".kiro/specs/**",
+          ".kiro/steering/**",
+          "README.md"
         ],
         "effect": "allow"
       },

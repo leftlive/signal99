@@ -1,13 +1,14 @@
-// SIGNAL-99 server — Day 1 skeleton.
-// Hono + TypeScript. Serves the API and (when built) the web static assets.
-// No LLM, no keys, no deploy on Day 1. See .kiro/specs/01-triage-engine/.
+// SIGNAL-99 Exchange API and built web assets.
 
-import { existsSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { randomBytes } from "node:crypto";
+import { bodyLimit } from "hono/body-limit";
+import { existsSync, mkdirSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
+import { getConnInfo } from "@hono/node-server/conninfo";
 import { serveStatic } from "@hono/node-server/serve-static";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
 import { streamSSE } from "hono/streaming";
 import {
@@ -16,28 +17,34 @@ import {
   checkSimulatorRateLimit,
   getOrCreateChannel,
   startGcSweep,
-  storeSignal,
-  touchChannel,
-  type SignalRecord,
+  configureRules,
+  saveRules,
 } from "./store.js";
-import { aiStatus, effectiveMode, getLlmApiKey, triage, applyHardSanitizer } from "./triage.js";
+import { aiStatus, effectiveMode, isTriageClient, loadTriageBinding, observeTriageClient, selectTriageClient, verifyTriageClient } from "./triage.js";
 import { ingestSignal } from "./signal-ingest.js";
 import { mountEvidence } from "./evidence-route.js";
-import { configurePersistence, createPage, listPages, liveness } from "./pages.js";
+import { configurePersistence, getPage, listPages, liveness, soundMuted } from "./pages.js";
 import { mountPageRoutes } from "./page-routes.js";
 import { mountPagerRoute } from "./pager-route.js";
-import { loadOperatorToken } from "./operator-auth.js";
+import { mountShowcaseRoute } from "./showcase-route.js";
+import { checkOperatorAuth, loadOperatorToken } from "./operator-auth.js";
+import { mountApprovalHooks } from "./approval-hooks.js";
 
-const VERSION = "0.1.0";
+import { configureQueue, readQueuedSignal, recoverAnalysis, retryJob } from "./analysis-queue.js";
+import { mountCrewDelivery } from "./crew-delivery.js";
+import { mountCrewSetup, publishCrewApprovalConnection } from "./crew-setup.js";
+import { crewDataDirectory, publishCrewConnection } from "../../../crew-app/runtime.mjs";
+import { CHANNEL_ID_RE } from "./evidence-route.js";
+import { DAN_CREW_CHANNEL } from "../../../crew-app/channel.mjs";
+
+const VERSION = "0.2.1";
 const PORT = Number(process.env.PORT ?? 8787);
-
-/** Global run mode: "llm" when GEMINI_API_KEY is set, else "local-fallback". */
-function getMode(): "llm" | "local-fallback" {
-  return getLlmApiKey() ? "llm" : "local-fallback";
-}
-
+let boundPort = PORT;
+const crew = process.env.SIGNAL99_CREW_APP === "1"
+  ? { token: randomBytes(32).toString("base64url"), approvalNonce: randomBytes(32).toString("hex"), data: crewDataDirectory() }
+  : null;
+const HOST = crew ? "127.0.0.1" : process.env.HOST ?? "127.0.0.1";
 const startedAt = Date.now();
-let signalCounter = 0;
 
 // ---- Per-IP rate limiter (REQ-18): 30 signals/minute sliding window --------
 const ipWindows = new Map<string, number[]>();
@@ -52,21 +59,47 @@ function checkRateLimit(ip: string): { allowed: boolean; retryAfterSec: number }
     const retryAfterSec = Math.ceil((oldest + RATE_WINDOW_MS - now) / 1000);
     return { allowed: false, retryAfterSec };
   }
+  if (!ipWindows.has(ip) && ipWindows.size >= 4096) return { allowed: false, retryAfterSec: 60 };
   window.push(now);
   ipWindows.set(ip, window);
   return { allowed: true, retryAfterSec: 0 };
 }
 
 const app = new Hono();
-app.use("/api/*", cors());
+const { SIGNAL99_APPROVAL_ROOT, SIGNAL99_APPROVAL_NONCE, SIGNAL99_CHANNEL } = process.env;
+if (!crew && HOST === "127.0.0.1" && SIGNAL99_APPROVAL_ROOT && SIGNAL99_APPROVAL_NONCE && SIGNAL99_CHANNEL) {
+  mountApprovalHooks(app, SIGNAL99_APPROVAL_ROOT, SIGNAL99_CHANNEL, SIGNAL99_APPROVAL_NONCE, PORT);
+}
+if (crew) {
+  app.use("*", async (c, next) => {
+    if (!/^(127\.0\.0\.1|signal99\.apps\.localhost)(:\d+)?$/.test(c.req.header("host") ?? "")) {
+      return c.json({ error: "invalid_host" }, 403);
+    }
+    await next();
+  });
+  mountCrewDelivery(app, crew.token, PORT);
+  mountApprovalHooks(app, crew.data, DAN_CREW_CHANNEL, crew.approvalNonce, () => boundPort);
+  mountCrewSetup(app, {
+    dataDir: crew.data,
+    token: crew.token,
+    approvalNonce: crew.approvalNonce,
+    getPort: () => boundPort,
+    healthBrief: () => healthBrief(),
+  });
+} else {
+  app.use("/api/*", cors());
+}
+const limitBody = bodyLimit({ maxSize: 24_576 });
+for (const path of ["/api/signal/*", "/api/operator/page/*", "/api/rules/*"]) app.use(path, limitBody);
 
 // ---------------------------------------------------------------- health
 /** REQ-107: the same mode/ai pair /api/health returns, pushed on SSE so the badge stays current. */
-function healthBrief(): { mode: "llm" | "local-fallback"; ai: ReturnType<typeof aiStatus> } {
+function healthBrief(): { mode: ReturnType<typeof effectiveMode>; ai: ReturnType<typeof aiStatus> } {
   return { mode: effectiveMode(), ai: aiStatus() };
 }
 
 app.get("/api/health", (c) => {
+  observeTriageClient();
   const mode = effectiveMode();
   return c.json({
     status: "ok",
@@ -81,6 +114,7 @@ app.get("/api/health", (c) => {
 // ---------------------------------------------------------------- SSE stream
 app.get("/api/stream/:channelId", (c) => {
   const channelId = c.req.param("channelId");
+  if (!CHANNEL_ID_RE.test(channelId)) return c.json({ error: "bad_channel" }, 400);
   const ch = getOrCreateChannel(channelId);
 
   return streamSSE(c, async (stream) => {
@@ -98,9 +132,10 @@ app.get("/api/stream/:channelId", (c) => {
       channelId,
       rules: { directive: ch.directive, active: ch.active },
       signals: ch.signals,
-      mode: getMode(),
+      mode: effectiveMode(),
       // Spec 05 REQ-92: page state + liveness restore the pager after refresh/reconnect.
       pages: listPages(channelId),
+      muted: soundMuted(channelId),
       liveness: liveness(channelId),
       health: healthBrief(),
     });
@@ -124,12 +159,23 @@ app.get("/api/stream/:channelId", (c) => {
 });
 
 // ---------------------------------------------------------------- signal ingest
-app.post("/api/signal/:channelId", async (c) => {
-  const channelId = c.req.param("channelId");
-  const ip = c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ?? "127.0.0.1";
+// Separate authenticated delivery from the advisory hints of ordinary ingress.
+app.post("/api/signal/:channelId", (c) => acceptSignal(c, false));
+app.post("/api/operator/page/:channelId", (c) => acceptSignal(c, true));
+
+async function acceptSignal(c: Context, operatorPage: boolean) {
+  const { channelId } = c.req.param();
+  if (operatorPage && !checkOperatorAuth(c.req.header("authorization"), operatorToken)) {
+    return c.json({ error: "unauthorized", message: "operator token required" }, 401);
+  }
+  if (!CHANNEL_ID_RE.test(channelId)) return c.json({ error: "bad_channel" }, 400);
+  const ip = getConnInfo(c).remote.address ?? "unknown";
   const rl = checkRateLimit(ip);
   if (!rl.allowed) {
     return c.json({ error: "rate_limited", retryAfterSec: rl.retryAfterSec }, 429);
+  }
+  if (!c.req.header("content-type")?.toLowerCase().startsWith("application/json")) {
+    return c.json({ error: "expected_json" }, 415);
   }
   let body: unknown;
   try {
@@ -138,22 +184,69 @@ app.post("/api/signal/:channelId", async (c) => {
     return c.json({ error: "invalid_json", message: "Body must be valid JSON." }, 400);
   }
   // Validation, dedup (spec 04 REQ-77), triage, store, broadcast.
-  const result = await ingestSignal(channelId, body);
+  const demonstration = operatorPage && (body as { demonstration?: unknown } | null)?.demonstration === true;
+  const result = await ingestSignal(channelId, body, operatorPage ? "operator" : "ordinary", demonstration);
   return c.json(result.body, result.status);
-});
+}
 
 // ---------------------------------------------------------------- pages, presence, worker events (spec 05)
-configurePersistence(process.env.SIGNAL99_STATE_FILE);
-if (process.env.SIGNAL99_STATE_FILE) console.log(`[pages] persisting page state to ${process.env.SIGNAL99_STATE_FILE}`);
+const stateFile = crew ? join(crew.data, "pages.json")
+  : resolve(process.env.SIGNAL99_STATE_FILE ?? ".signal99/pages.json");
+mkdirSync(dirname(stateFile), { recursive: true, mode: 0o700 });
+configurePersistence(stateFile);
+configureRules(stateFile + ".rules");
+loadTriageBinding(stateFile + ".triage");
+configureQueue(stateFile + ".analysis");
+observeTriageClient();
+setInterval(() => {
+  observeTriageClient();
+  void recoverAnalysis().catch(() => console.error("[triage] could not recover pending analysis"));
+}, 10_000).unref();
+app.get("/api/signals/:channelId/:id", (c) => {
+  const { channelId, id } = c.req.param();
+  const signal = readQueuedSignal(channelId, id) ?? channels.get(channelId)?.signals.find((item) => item.id === id);
+  const page = getPage(channelId, id);
+  if (!signal && !page) return c.json({ error: "unknown_signal" }, 404);
+  return c.json({ id, triage: signal?.triage, page: page ?? null });
+});
+app.post("/api/analysis/:channelId/:id/retry", (c) => {
+  const { channelId, id } = c.req.param();
+  return retryJob(channelId, id) ? c.json({ queued: true }, 202) : c.json({ error: "not_pending" }, 404);
+});
 // REQ-98a: operator-only writes (presence, worker events) need this token; readers do not.
-const opTok = loadOperatorToken();
+const opTok = crew ? { token: null, reason: "Crew duty integration is disabled" } : loadOperatorToken();
 const operatorToken = opTok.token;
 if (!operatorToken) console.log(`[pages] operator writes disabled: ${opTok.reason}`);
 mountPageRoutes(app, operatorToken);
+if (HOST === "127.0.0.1") {
+  const connectionToken = crew?.token ?? operatorToken;
+  const localOnly = (c: Context) => getConnInfo(c).remote.address === "127.0.0.1" &&
+    /^127\.0\.0\.1:\d+$/.test(c.req.header("host") ?? "") &&
+    checkOperatorAuth(c.req.header("authorization"), connectionToken);
+  const verify = async (c: Context) => {
+    if (!localOnly(c)) {
+      return c.json({ error: "unauthorized" }, 401);
+    }
+    await verifyTriageClient();
+    return c.json(healthBrief());
+  };
+  app.post("/local/kiro/verify", verify);
+  app.post("/local/triage/verify", verify);
+  app.post("/local/triage/client", bodyLimit({ maxSize: 1024 }), async (c) => {
+    if (!localOnly(c)) return c.json({ error: "unauthorized" }, 401);
+    const body = await c.req.json().catch(() => null);
+    if (!isTriageClient(body?.client)) return c.json({ error: "invalid_client" }, 400);
+    selectTriageClient(body.client);
+    const health = healthBrief();
+    for (const channel of channels.values()) void broadcast(channel, { type: "health", health });
+    return c.json(health);
+  });
+}
 
 // ---------------------------------------------------------------- rules (shift directive)
 app.get("/api/rules/:channelId", (c) => {
   const channelId = c.req.param("channelId");
+  if (!CHANNEL_ID_RE.test(channelId)) return c.json({ error: "bad_channel" }, 400);
   const ch = getOrCreateChannel(channelId);
   return c.json({
     channelId,
@@ -163,33 +256,41 @@ app.get("/api/rules/:channelId", (c) => {
 
 app.post("/api/rules/:channelId", async (c) => {
   const channelId = c.req.param("channelId");
+  if (!c.req.header("content-type")?.toLowerCase().startsWith("application/json")) {
+    return c.json({ error: "expected_json" }, 415);
+  }
   let body: unknown;
   try {
     body = await c.req.json();
   } catch {
     return c.json({ error: "invalid_json", message: "Body must be valid JSON." }, 400);
   }
-  const b = body as Record<string, unknown>;
-  if (typeof b.directive !== "string" || b.directive.trim() === "") {
+  const b = (body ?? {}) as Record<string, unknown>;
+  if (typeof b.directive !== "string" || b.directive.trim() === "" || b.directive.length > 2048) {
     return c.json({ error: "bad_request", message: "`directive` (string) is required." }, 400);
   }
   if (typeof b.active !== "undefined" && typeof b.active !== "boolean") {
     return c.json({ error: "bad_request", message: "`active` must be a boolean." }, 400);
   }
 
+  if (!CHANNEL_ID_RE.test(channelId)) return c.json({ error: "bad_channel" }, 400);
   const ch = getOrCreateChannel(channelId);
-  ch.directive = b.directive;
-  if (typeof b.active === "boolean") ch.active = b.active;
-  touchChannel(ch);
-  return c.json({
-    channelId,
-    rules: { directive: ch.directive, active: ch.active },
-  });
+  if (b.previous !== undefined) {
+    const previous = b.previous as { directive?: unknown; active?: unknown } | null;
+    if (previous?.directive !== ch.directive || previous.active !== ch.active) {
+      return c.json({ error: "shift_changed", rules: { directive: ch.directive, active: ch.active } }, 409);
+    }
+  }
+  const rules = { directive: b.directive, active: typeof b.active === "boolean" ? b.active : ch.active };
+  saveRules(ch, rules);
+  void broadcast(ch, { type: "rules", rules });
+  return c.json({ channelId, rules });
 });
 
 // ---------------------------------------------------------------- chaos simulator
 app.post("/api/simulate/:channelId", async (c) => {
   const channelId = c.req.param("channelId");
+  if (!CHANNEL_ID_RE.test(channelId)) return c.json({ error: "bad_channel" }, 400);
   const ch = getOrCreateChannel(channelId);
 
   // Check simulator rate limit: 2 runs/min per channel
@@ -210,12 +311,6 @@ app.post("/api/simulate/:channelId", async (c) => {
       const delay = Math.max(10, delayBetweenSignals + jitter);
       await new Promise((resolve) => setTimeout(resolve, delay));
 
-      // Create a fake signal (mix of PASS and DROP to exercise the full pipeline)
-      signalCounter += 1;
-      const sigId = `sim_${Date.now().toString(36)}_${signalCounter}`;
-      const sources = ["simulator", "simulator"];
-      const source = sources[Math.floor(Math.random() * sources.length)]!;
-
       // Some messages that may triage to PASS or DROP
       const prompts = [
         "Production database connection timeout on payment service",
@@ -231,27 +326,7 @@ app.post("/api/simulate/:channelId", async (c) => {
       ];
       const content = prompts[Math.floor(Math.random() * prompts.length)]!;
 
-      // Triage with the real pipeline
-      const t0 = Date.now();
-      const outcome = await triage(ch.directive, content);
-      const sanitized = applyHardSanitizer(outcome);
-      console.log(
-        `[simulator] ${sigId} ${sanitized.decision} ${sanitized.urgency_code} ${Date.now() - t0}ms`,
-      );
-
-      const signal: SignalRecord = {
-        id: sigId,
-        channelId,
-        source,
-        sender: "simulator",
-        content,
-        receivedAt: new Date().toISOString(),
-        triage: sanitized,
-      };
-
-      storeSignal(ch, signal);
-      const page = createPage(signal);
-      await broadcast(ch, { type: "signal", signal, mode: sanitized.mode, health: healthBrief(), ...(page ? { page } : {}) });
+      await ingestSignal(channelId, { source: "simulator", content });
     }
   })().catch((err) => {
     console.error(`[simulator] run failed for ${channelId}:`, err);
@@ -271,9 +346,14 @@ if (evidenceDir) {
 }
 
 // ---------------------------------------------------------------- static frontend (Day 7 deploy path)
-const webDist = join(fileURLToPath(new URL(".", import.meta.url)), "..", "..", "web", "dist");
+const webDist = (crew && process.env.SIGNAL99_WEB_DIST) || join(fileURLToPath(new URL(".", import.meta.url)), "..", "..", "web", "dist");
 if (existsSync(webDist)) {
   mountPagerRoute(app, webDist); // item #23: shared receiver, before static
+  mountShowcaseRoute(app, webDist); // public judge showcase SPA fallback
+  if (crew) app.use("/api/desktop/files/*", serveStatic({
+    root: webDist,
+    rewriteRequestPath: (path) => path.replace(/^\/api\/desktop\/files/, ""),
+  }));
   app.use("/*", serveStatic({ root: webDist }));
   console.log(`[static] serving ${webDist}`);
 } else {
@@ -281,7 +361,7 @@ if (existsSync(webDist)) {
     c.json({
       service: "signal99-server",
       version: VERSION,
-      mode: getMode(),
+      mode: effectiveMode(),
       note: "API only. Build apps/web to serve the console.",
     }),
   );
@@ -289,9 +369,17 @@ if (existsSync(webDist)) {
 
 // ---------------------------------------------------------------- boot
 startGcSweep();
+for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => process.exit(0));
+setInterval(() => {
+  for (const [ip, times] of ipWindows) if (times.at(-1)! < Date.now() - RATE_WINDOW_MS) ipWindows.delete(ip);
+}, RATE_WINDOW_MS).unref();
 // Network exposure: loopback by default. Set HOST=0.0.0.0 only behind a
 // trusted proxy / for the container deploy (architecture-guards).
-const HOST = process.env.HOST ?? "127.0.0.1";
 serve({ fetch: app.fetch, port: PORT, hostname: HOST }, (info) => {
-  console.log(`[signal99] server listening on http://${HOST}:${info.port} (mode=${getMode()})`);
+  boundPort = info.port;
+  if (crew) {
+    publishCrewConnection(crew.data, info.port, crew.token);
+    publishCrewApprovalConnection(crew.data, info.port, crew.approvalNonce);
+  }
+  console.log(`[signal99] server listening on http://${HOST}:${info.port} (mode=${effectiveMode()})`);
 });

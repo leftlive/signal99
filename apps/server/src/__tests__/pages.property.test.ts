@@ -10,18 +10,6 @@ import { channels, getOrCreateChannel, MAX_SIGNALS_PER_CHANNEL } from "../store.
 import type { UrgencyCode } from "../triage.js";
 import { propertyOptions } from "./property-options.js";
 
-vi.mock("../triage.js", async (original) => {
-  const real = await original<typeof import("../triage.js")>();
-  return {
-    ...real,
-    triage: async (_directive: string, content: string) => ({
-      decision: "PASS", urgency_code: content.slice(0, 3), pager_text: "PROPERTY TEST",
-      reason: "stubbed PASS", mode: "local-fallback",
-    }),
-    effectiveMode: () => "local-fallback",
-  };
-});
-
 const channel = "property";
 const code = fc.constantFrom("911", "404", "200", "001");
 const key = fc.option(fc.constantFrom("key-a", "key-b", "key-c"), { nil: undefined });
@@ -63,15 +51,15 @@ function assertState(model: Model, real: Real) {
 
 async function signal(model: Model, urgency: UrgencyCode, dedupKey?: string) {
   const duplicate = dedupKey && (
-    model.pages.find((page) => page.state !== "resolved" && page.key === dedupKey)
+    model.pages.find((page) => page.key === dedupKey)
     ?? model.window.find((page) => page.key === dedupKey)
   );
-  const result = await ingestSignal(channel, { source: "property", content: urgency + " test", dedup_key: dedupKey });
+  const result = await ingestSignal(channel, { source: "property", content: urgency + " test", dedup_key: dedupKey, urgency_hint: urgency }, "operator");
   if (result.status !== 202) throw new Error("expected a valid signal");
   if (duplicate) {
     expect(result.body).toMatchObject({
       id: duplicate.id, duplicate: true, queued: false,
-      triage: { urgency_code: duplicate.urgency, reason: "stubbed PASS", mode: "local-fallback" },
+      triage: { urgency_code: duplicate.urgency, reason: "Explicit operator page.", mode: "explicit" },
     });
     return;
   }
@@ -142,7 +130,7 @@ describe("REQ-138 / REQ-139 / REQ-140 page state model", () => {
 });
 
 describe("REQ-141 pending dedup across signal eviction", () => {
-  it("suppresses duplicate ingest while ringing or ACKed and releases the evicted key on resolve", async () => {
+  it("suppresses explicit retries after signal eviction and resolution", async () => {
     vi.spyOn(console, "log").mockImplementation(() => {});
     await fc.assert(fc.asyncProperty(code, fc.constantFrom("key-a", "key-b"), fc.boolean(),
       fc.integer({ min: MAX_SIGNALS_PER_CHANNEL, max: MAX_SIGNALS_PER_CHANNEL + 12 }),
@@ -167,21 +155,65 @@ describe("REQ-142 page state persistence", () => {
           receivedAt, state: "acked", ackedAt: receivedAt, dedupKey: "legacy" },
       ] } } }));
       const { real } = setup(file);
-      const payload = { source: "property", content: "911 retry", dedup_key: "legacy" };
+      const payload = { source: "property", content: "911 retry", dedup_key: "legacy", urgency_hint: "911" };
       const expected = { status: 202, body: {
         id: "nas-page", duplicate: true, queued: false,
-        triage: { urgency_code: "404", pager_text: "LEGACY PAGE" },
+        triage: { urgency_code: "404", pager_text: "LEGACY PAGE", mode: "recorded" },
       } };
-      expect(await ingestSignal(channel, payload)).toMatchObject(expected);
+      expect(await ingestSignal(channel, payload, "operator")).toMatchObject(expected);
       expect(real.rings).toBe(0);
       expect(listPages(channel)[0]).not.toHaveProperty("dedupKey");
-      await ingestSignal(channel, { source: "property", content: "200 another page" });
+      await ingestSignal(channel, { source: "property", content: "200 another page", urgency_hint: "200" }, "operator");
       const reloaded = setup(file);
-      expect(await ingestSignal(channel, payload)).toMatchObject(expected);
+      expect(await ingestSignal(channel, payload, "operator")).toMatchObject(expected);
       expect(reloaded.real.rings).toBe(0);
       expect(resolvePage(channel, "nas-page", "done")).toMatchObject({ ok: true, changed: true });
-      expect(await ingestSignal(channel, payload)).toMatchObject({ status: 202, body: { queued: true } });
+      expect(await ingestSignal(channel, payload, "operator")).toMatchObject({ status: 202, body: { queued: true } });
       expect(reloaded.real.rings).toBe(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.each(["kiro", "claude", "codex"] as const)("separates old %s receipts from explicit delivery after restart", async (mode) => {
+    const dir = mkdtempSync(join(tmpdir(), "signal99-intake-"));
+    const file = join(dir, "pages.json");
+    const payload = { source: "test", content: "Operator approved", urgency_hint: "404", dedup_key: "shared" };
+    try {
+      writeFileSync(file, JSON.stringify({ version: 1, channels: { [channel]: {
+        pages: [{ signalId: "old-page", channelId: channel, code: "404", text: "Ordinary page", source: "test",
+          receivedAt: new Date(0).toISOString(), state: "ringing" }],
+        pendingDedup: [{ key: "shared", signalId: "old-page",
+          triage: { decision: "PASS", urgency_code: "404", pager_text: "Ordinary page", reason: "history", mode } }],
+      } } }));
+      setup(file);
+      expect(await ingestSignal(channel, payload)).toMatchObject({ body: { id: "old-page", duplicate: true } });
+      const explicit = await ingestSignal(channel, payload, "operator");
+      if (explicit.status !== 202) throw new Error("expected explicit receipt");
+      expect(explicit.body.id).not.toBe("old-page");
+      resolvePage(channel, explicit.body.id, "logged");
+      setup(file);
+      expect(await ingestSignal(channel, payload, "operator")).toMatchObject({ body: { id: explicit.body.id, duplicate: true } });
+      expect(await ingestSignal(channel, payload)).toMatchObject({ body: { id: "old-page", duplicate: true } });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("returns retired analysis metadata as a historical page receipt", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "signal99-pbt-retired-"));
+    const file = join(dir, "state.json");
+    try {
+      writeFileSync(file, JSON.stringify({ version: 1, channels: { [channel]: {
+        pages: [{ signalId: "old-page", channelId: channel, code: "404", text: "LEGACY PAGE", source: "test",
+          receivedAt: new Date(0).toISOString(), state: "ringing" }],
+        pendingDedup: [{ key: "older-mode", signalId: "old-page",
+          triage: { decision: "PASS", urgency_code: "404", pager_text: "LEGACY PAGE", reason: "history", mode: "local-fallback" } }],
+      } } }));
+      setup(file);
+      const duplicate = await ingestSignal(channel, { source: "test", content: "retry", dedup_key: "older-mode" });
+      expect(duplicate).toMatchObject({ status: 202, body: { id: "old-page", duplicate: true,
+        triage: { decision: "PASS", urgency_code: "404", mode: "recorded" } } });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -96,7 +96,7 @@ final class Beeper {
     /// - Parameter force: skip the duplicate-suppression window (snooze re-ring, alarms).
     /// - Returns: true only if a new controlled playback started (and `owner` changed).
     @discardableResult
-    func ring(code: String, owner newOwner: SoundOwner, force: Bool = false) -> Bool {
+    func ring(code: String, owner newOwner: SoundOwner, force: Bool = false, fallback: Bool = true) -> Bool {
         guard let pattern = BeepTable.pattern(for: code) else { return false }
         let now = Date()
         if !force, let last = lastRing, last.code == code, now.timeIntervalSince(last.at) < Self.dedupWindow { return false }
@@ -104,7 +104,7 @@ final class Beeper {
         do {
             p = try AVAudioPlayer(data: PCM.wav(for: pattern))
         } catch {
-            NSSound.beep()  // uncontrolled fallback: player and owner unchanged
+            if fallback { NSSound.beep() }  // uncontrolled fallback: player and owner unchanged
             Log.line("ring fallback beep code=\(code)")
             return false
         }

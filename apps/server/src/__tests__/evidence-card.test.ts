@@ -29,7 +29,7 @@ const handled = (path: string, origin?: string) =>
 
 describe("evidence card (REQ-102)", () => {
   it("served page shows live pending status in the slot", async () => {
-    await ingestSignal("ch", { source: "k", content: "X done tests pass", link: "http://localhost:8799/evidence/ch/duty-one/#ready" });
+    await ingestSignal("ch", { source: "k", content: "X done tests pass", urgency_hint: "200", link: "http://localhost:8799/evidence/ch/duty-one/#ready" }, "operator");
     const html = await (await app.request("/evidence/ch/duty-one/")).text();
     expect(html).toContain("<strong>1</strong> pending page for this duty");
     expect(html).not.toContain("<p>static</p>");
@@ -37,8 +37,8 @@ describe("evidence card (REQ-102)", () => {
   });
 
   it("handled resolves only this duty's pages, redirects back, and refuses cross-origin posts", async () => {
-    await ingestSignal("ch", { source: "k", content: "X done tests pass", link: "http://localhost:8799/evidence/ch/duty-one/#ready" });
-    await ingestSignal("ch", { source: "k", content: "Y done tests pass", link: "http://localhost:8799/evidence/ch/duty-two/#ready" });
+    await ingestSignal("ch", { source: "k", content: "X done tests pass", urgency_hint: "200", link: "http://localhost:8799/evidence/ch/duty-one/#ready" }, "operator");
+    await ingestSignal("ch", { source: "k", content: "Y done tests pass", urgency_hint: "200", link: "http://localhost:8799/evidence/ch/duty-two/#ready" }, "operator");
     expect((await handled("/evidence/ch/duty-one/handled")).status).toBe(403);
     expect((await handled("/evidence/ch/duty-one/handled", "http://evil.example")).status).toBe(403);
     const site = (v: string) =>
@@ -52,7 +52,7 @@ describe("evidence card (REQ-102)", () => {
     const states = Object.fromEntries(listPages("ch").map((p) => [p.link!.split("/")[5], p.state]));
     expect(states).toEqual({ "duty-one": "resolved", "duty-two": "ringing" });
     // Chrome's own form post from the no-referrer page: Origin null + Sec-Fetch-Site same-origin.
-    await ingestSignal("ch", { source: "k", content: "X again done tests pass", link: "http://localhost:8799/evidence/ch/duty-one/#ready" });
+    await ingestSignal("ch", { source: "k", content: "X again done tests pass", urgency_hint: "200", link: "http://localhost:8799/evidence/ch/duty-one/#ready" }, "operator");
     expect((await site("same-origin")).status).toBe(303);
     const html = await (await app.request("/evidence/ch/duty-one/")).text();
     expect(html).toContain("<strong>0</strong> pending pages");

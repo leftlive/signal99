@@ -2,7 +2,7 @@
 // Item #23 real-browser steps for the shared /pager receiver, against a running
 // Chrome (scripts/browser-e2e.mjs launch). Needs PLAYWRIGHT_CORE.
 //
-//   node scripts/browser-pager.mjs open [base] [channel]   open the 320x220 tab and the console
+//   node scripts/browser-pager.mjs open [base] [channel]   open the 340x230 tab and the console
 //   node scripts/browser-pager.mjs snap <outDir> <tag>      readouts + clip check + screenshots
 //   node scripts/browser-pager.mjs wait <regex> <sec>       wait until the tab's LCD matches
 //   node scripts/browser-pager.mjs ack                      press ACK in the tab
@@ -65,7 +65,7 @@ if (cmd === "open") {
   const base = a1 ?? "http://127.0.0.1:8799";
   const ch = a2 ?? "duty";
   const p = tab() ?? (await ctx.newPage());
-  await p.setViewportSize({ width: 320, height: 220 });
+  await p.setViewportSize({ width: 340, height: 230 });
   await p.goto(`${base}/pager?ch=${ch}`);
   const c = cons() ?? (await ctx.newPage());
   await c.setViewportSize({ width: 1440, height: 960 });

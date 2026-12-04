@@ -1,0 +1,56 @@
+// Narrow first-use configuration and concurrent edit regression.
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { join } from "node:path";
+
+const [base, output] = process.argv.slice(2);
+const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_CORE);
+const channel = "onboarding-ui";
+const exchange = base + "/?ch=" + channel + "&embed=1&host=crew";
+const rules = base + "/api/rules/" + channel;
+const browser = await chromium.launch({
+  executablePath: process.env.CHROMIUM_EXECUTABLE, headless: true,
+  args: ["--mute-audio", "--no-first-run", "--disable-background-networking"],
+});
+try {
+  const first = await browser.newPage({ viewport: { width: 440, height: 550 } });
+  const second = await browser.newPage({ viewport: { width: 1280, height: 760 } });
+  // An embedded view may have storage blocked by its browser.
+  await first.addInitScript(() => Object.defineProperty(window, "localStorage", {
+    get() { throw new DOMException("Storage disabled", "SecurityError"); },
+  }));
+  await Promise.all([first.goto(exchange), second.goto(exchange)]);
+  const openShift = (page) => page.getByRole("button", { name: "Shift rules", exact: true }).click();
+  await openShift(first);
+  const dialog = first.getByRole("dialog", { name: "Shift rules" });
+  const draft = dialog.getByRole("textbox", { name: "Shift directive" });
+  const bounds = await dialog.boundingBox();
+  assert.ok(bounds && bounds.x >= 0 && bounds.width <= 440 && bounds.height <= 550);
+  await dialog.getByRole("button", { name: "Activate shift" }).waitFor();
+  await second.getByRole("button", { name: "Shift rules", exact: true }).waitFor();
+  const changed = "Page only PR #88 after review.";
+  await fetch(rules, { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ directive: changed, active: true }) }).then((response) => assert.ok(response.ok));
+  await dialog.getByRole("button", { name: "Reload current directive" }).waitFor();
+  await draft.fill("A stale draft must not overwrite another tab.");
+  await dialog.getByRole("button", { name: "Activate shift" }).click();
+  await dialog.getByText("Another tab updated this channel.", { exact: false }).waitFor();
+  await dialog.getByRole("button", { name: "Reload current directive" }).click();
+  assert.equal(await draft.inputValue(), changed);
+  const revised = "Only page PR #88 after two reviews.";
+  await draft.fill(revised);
+  await dialog.getByRole("button", { name: "Activate shift" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await openShift(second);
+  await second.waitForFunction((value) => document.querySelector("#directive")?.value === value, revised);
+  await first.getByRole("button", { name: "Connect", exact: true }).click();
+  const connect = first.getByRole("dialog", { name: "Connect source" });
+  await connect.getByRole("button", { name: "Send inbound test" }).click();
+  await connect.getByText(/HTTP 202 · received/).waitFor();
+  await connect.getByRole("button", { name: "View test result" }).waitFor();
+  if (output) await first.screenshot({ path: join(output, "connect-440.png") });
+  await first.keyboard.press("Escape");
+  assert.equal(await first.evaluate(() => document.activeElement?.textContent), "Connect");
+  console.log(JSON.stringify({ viewport: 440, staleDraft: "refused", sync: "two tabs", unavailableStorage: "saved",
+    verification: "same-channel HTTP receipt and signal result" }));
+} finally { await browser.close(); }

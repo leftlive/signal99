@@ -1,10 +1,11 @@
+import { triageClientName, type Health } from "../lib/health";
 import React from "react";
 
 export interface HeaderProps {
   channelId: string;
-  mode: string; // "llm" or "local-fallback" (SSE init; fallback only)
+  mode: string;
   /** Spec 05 REQ-107: /api/health, authoritative for the badge. */
-  health?: { mode: string; ai?: { configured: boolean; lastOutcome: string } } | null;
+  health?: Health | null;
   status: "connecting" | "open" | "error" | "closed";
   lastBeat: string | null;
   soundOn: boolean;
@@ -23,14 +24,19 @@ export interface HeaderProps {
  * Before first user gesture, shows "sound off until first click" hint.
  * POP OUT button is disabled with inline note if Document PiP is unsupported.
  */
-/** REQ-107: AI only when health says llm and the last AI call did not fall back. */
+
 export function triageBadge(
-  health: { mode: string; ai?: { configured: boolean; lastOutcome: string } } | null,
+  health: Health | null,
   sseMode: string,
-): "AI" | "RULE" | "AI ERR" {
-  const mode = health?.mode ?? sseMode;
-  if (health?.ai?.configured && health.ai.lastOutcome === "fallback") return "AI ERR";
-  return mode === "llm" ? "AI" : "RULE";
+) {
+  const setup = health?.ai?.setup;
+  const client = triageClientName(health?.ai?.client).toUpperCase();
+  if (setup) return client + " " + {
+    checking: "CHECKING", missing: "NOT INSTALLED", login: "SIGN-IN NEEDED",
+    unverified: "UNVERIFIED", ready: "READY", failed: "UNAVAILABLE", restricted: "TOOL-FREE MODE UNVERIFIED",
+  }[setup];
+  if (health?.ai?.lastOutcome === "unavailable" || health?.ai?.configured === false) return "KIRO UNAVAILABLE";
+  return (health?.mode ?? sseMode) === "kiro" ? "KIRO READY" : "KIRO UNVERIFIED";
 }
 
 export function Header({

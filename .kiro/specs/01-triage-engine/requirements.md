@@ -1,5 +1,9 @@
 # Spec 01 — Triage Engine: Requirements
 
+> **Status (2026-12): superseded in part.** Gemini triage and the local keyword fallback described here were removed in `4bd3abc` ("feat: route inbound triage through the restricted Kiro Agent"). Inbound triage now runs on the one client bound to the instance (Kiro by default, or Claude Code / Codex CLI), with no tools and no third-party API key. See `.kiro/steering/architecture-guards.md` and `.kiro/specs/08-release-hardening/`.
+>
+> Superseded here: the LLM provider and fallback engine (REQ-15 to REQ-17), the `mode` values `llm` and `local-fallback` (REQ-20 health field), and the `LOCAL FALLBACK` indicator. Health `mode` is now the bound client (`kiro`, `claude`, `codex`) or `pending`.
+
 > The AI operator. Takes raw incoming messages, judges them against the
 > operator's natural-language shift directive, and returns a PASS/DROP
 > decision plus a 40-character telegram. This spec covers the backend

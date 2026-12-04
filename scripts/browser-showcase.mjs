@@ -1,0 +1,831 @@
+#!/usr/bin/env node
+// Run against an isolated loopback build. LIVE_BASE optionally tests a second, ready triage fixture.
+import assert from "node:assert/strict";
+import { mkdirSync } from "node:fs";
+import { createRequire } from "node:module";
+import { join } from "node:path";
+
+function loopback(value) {
+  const url = new URL(value);
+  assert.equal(url.protocol, "http:");
+  assert.match(url.hostname, /^(127\.0\.0\.1|localhost)$/);
+  return url;
+}
+
+const origin = loopback(process.argv[2] ?? "http://127.0.0.1:8797");
+const live = process.env.LIVE_BASE ? loopback(process.env.LIVE_BASE) : null;
+assert.ok(process.env.PLAYWRIGHT_CORE && process.env.CHROMIUM_EXECUTABLE, "Set PLAYWRIGHT_CORE and CHROMIUM_EXECUTABLE");
+const shots = process.env.SHOTS_DIR;
+if (shots) mkdirSync(shots, { recursive: true });
+
+const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_CORE);
+const browser = await chromium.launch({
+  headless: true,
+  executablePath: process.env.CHROMIUM_EXECUTABLE,
+  args: ["--mute-audio", "--no-first-run", "--disable-background-networking"],
+});
+const errors = [];
+const external = [];
+const layoutResults = [];
+const captions = [];
+
+async function open(base, width, height, reducedMotion = "no-preference", { publicHost = false, search = "" } = {}) {
+  const site = publicHost ? new URL("http://showcase.example.test") : base;
+  const context = await browser.newContext({ viewport: { width, height }, reducedMotion, permissions: ["clipboard-read", "clipboard-write"] });
+  await context.route("**/*", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin === site.origin) {
+      if (!publicHost) return route.continue();
+      const response = await route.fetch({ url: new URL(url.pathname + url.search, base).href });
+      return route.fulfill({ response });
+    }
+    external.push(url.href);
+    return route.abort();
+  });
+  context.on("weberror", (error) => errors.push(error.error().message));
+  const page = await context.newPage();
+  page.on("console", (message) => {
+    if (message.type() === "error" && !/favicon\.ico$/.test(message.location().url ?? "")) errors.push(message.text());
+  });
+  const response = await page.goto(new URL(`/showcase${search}`, site).href);
+  assert.equal(response.status(), 200);
+  assert.match(response.headers()["content-type"], /text\/html/);
+  await page.getByTestId("showcase-hero").waitFor();
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  return page;
+}
+
+async function shot(target, filename, options) {
+  if (shots) await target.screenshot({ ...options, path: join(shots, filename) });
+}
+
+async function checkHeroLogWall(page, reducedMotion = false) {
+  const wall = page.getByTestId("hero-log-wall");
+  const { width } = page.viewportSize();
+  const fontSize = width >= 1440 ? 17.5 : width <= 760 ? 13 : 14;
+  const { smallestFont, ...scenery } = await wall.evaluate((wall) => {
+    const hero = wall.closest(".sc-hero");
+    const heroBox = hero.getBoundingClientRect();
+    const wallBox = wall.getBoundingClientRect();
+    const visibleFeeds = [...wall.querySelectorAll(".sc-hero-log-feed")].filter((feed) => feed.checkVisibility());
+    const groups = visibleFeeds.map((feed) => feed.parentElement.getBoundingClientRect());
+    const style = getComputedStyle(wall);
+    const range = document.createRange();
+    range.selectNodeContents(hero);
+    const selection = window.getSelection();
+    selection.addRange(range);
+    const copied = selection.toString();
+    selection.removeAllRanges();
+    return {
+      visibleGroups: visibleFeeds.length,
+      staggered: ["left", "top", "width"].every((edge) => new Set(groups.map((group) => group[edge])).size === groups.length),
+      smallestFont: Math.min(...visibleFeeds.map((feed) => parseFloat(getComputedStyle(feed).fontSize))),
+      hasLogContent: visibleFeeds.every((feed) => getComputedStyle(feed, "::before").content.includes("> ")),
+      contained: ["top", "right", "bottom", "left"].every((edge) => wallBox[edge] === heroBox[edge]),
+      inert: wall.inert && wall.getAttribute("aria-hidden") === "true",
+      pointerEvents: style.pointerEvents,
+      userSelect: style.userSelect,
+      copyOrSearch: /128 files indexed/.test(copied) || window.find("128 files indexed") || wall.innerText.trim().length > 0,
+      animations: wall.getAnimations({ subtree: true }).map((animation) => {
+        const { duration, iterations } = animation.effect.getTiming();
+        return { duration, iterations };
+      }),
+    };
+  });
+  assert.ok(smallestFont >= fontSize);
+  assert.deepEqual(scenery, {
+    visibleGroups: 4,
+    staggered: true,
+    hasLogContent: true,
+    contained: true,
+    inert: true,
+    pointerEvents: "none",
+    userSelect: "none",
+    copyOrSearch: false,
+    animations: reducedMotion ? [] : Array.from({ length: 4 }, () => ({ duration: 4800, iterations: 1 })),
+  });
+  if (reducedMotion) return;
+  const feed = wall.locator(".sc-hero-log-feed").first();
+  const offset = await feed.evaluate((el) => new DOMMatrixReadOnly(getComputedStyle(el).transform).m42);
+  await page.waitForFunction((y) => {
+    const el = document.querySelector(".sc-hero-log-feed");
+    return new DOMMatrixReadOnly(getComputedStyle(el).transform).m42 < y - 5;
+  }, offset);
+}
+
+// Capture one section at full height without the sticky nav drawn over it.
+async function shotSection(page, locator, filename) {
+  if (!shots) return;
+  const box = await locator.evaluate((element) => {
+    const bounds = element.getBoundingClientRect();
+    return { x: 0, y: Math.max(0, bounds.top + scrollY), width: document.documentElement.clientWidth, height: bounds.height };
+  });
+  await page.addStyleTag({ content: ".sc-nav, .sc-skip { visibility: hidden !important; }", });
+  try {
+    await page.screenshot({ path: join(shots, filename), fullPage: true, clip: box });
+  } finally {
+    await page.evaluate(() => document.querySelectorAll("style:last-of-type").forEach((style) => {
+      if (style.textContent.includes(".sc-nav, .sc-skip { visibility: hidden")) style.remove();
+    }));
+  }
+}
+
+async function checkLayout(page, width, height) {
+  const geometry = await page.evaluate(() => {
+    const rect = (selector) => document.querySelector(selector).getBoundingClientRect();
+    const sections = [...document.querySelectorAll(".sc main > section")].map((section) => section.id);
+    const wraps = [...document.querySelectorAll(".sc-container")].map((wrap) => {
+      const bounds = wrap.getBoundingClientRect();
+      return { left: bounds.left, right: bounds.right, width: bounds.width };
+    });
+    const visibleControls = [...document.querySelectorAll(".sc :is(button, a, summary)")].filter((control) => {
+      return !control.closest(".dk-desktop, .sc-skip, [hidden]") && control.checkVisibility({ visibilityProperty: true });
+    });
+    const pager = rect(".sc-hero-pager .rx-d1");
+    const heading = rect(".sc-h1");
+    const contest = document.querySelector('[data-testid="hero-contest"]');
+    const contestBox = contest.getBoundingClientRect();
+    const send = rect('[data-testid="hero-sim-btn"]');
+    return {
+      sections, wraps, language: document.documentElement.lang,
+      stageLeft: rect(".dk-screen").left,
+      stageRight: rect(".dk-screen").right,
+      pageWidth: document.documentElement.scrollWidth,
+      subtitle: document.querySelector(".sc-hero-sub").textContent.trim(),
+      visibleWords: (() => {
+        const count = (el) => (el?.innerText || "").trim().split(/\s+/).filter(Boolean).length;
+        const hidden = [...document.querySelectorAll('[data-hidden="true"]')].reduce((sum, el) => sum + count(el), 0);
+        return count(document.body) - hidden;
+      })(),
+      contest: contest.innerText,
+      contestVisible: contestBox.top >= 0 && contestBox.bottom <= heading.top && contestBox.right <= innerWidth,
+      heroVisible: heading.top >= 0 && send.bottom <= innerHeight && pager.bottom <= innerHeight,
+      heroOnly: rect(".pg-story").top >= innerHeight - 1,
+      pagerW: Math.round(pager.width),
+      overflowControls: visibleControls.filter((element) => {
+        const bounds = element.getBoundingClientRect();
+        return bounds.left < -1 || bounds.right > innerWidth + 1;
+      }).map((element) => element.textContent),
+    };
+  });
+  assert.deepEqual(geometry.sections, ["top", "walkthrough", "strategy-lab", "install"]);
+  assert.equal(geometry.language, "en");
+  assert.ok(geometry.subtitle.split(/\s+/).length <= 22, `Subtitle too long: ${geometry.subtitle}`);
+  assert.match(geometry.subtitle, /Kiro custom subagent/);
+  assert.match(geometry.contest, /Kiroween 2026 entry/i);
+  assert.match(geometry.contest, /Resurrection category/i);
+  assert.ok(geometry.contestVisible, `Contest line not above the headline at ${width}: ${JSON.stringify(geometry)}`);
+  assert.ok(geometry.heroVisible && geometry.heroOnly, `Hero fold at ${width}: ${JSON.stringify(geometry)}`);
+  assert.ok(geometry.pagerW >= (width < 760 ? 300 : 480), `D1 width at ${width}: ${geometry.pagerW}`);
+  assert.equal(geometry.pageWidth, width);
+  assert.deepEqual(geometry.overflowControls, []);
+  assert.equal(geometry.wraps.length, 6);
+  assert.ok(geometry.wraps.every(({ left, right, width: wrapWidth }) =>
+    Math.abs(left - geometry.wraps[0].left) < 1 && Math.abs(right - geometry.wraps[0].right) < 1 && wrapWidth <= 1120));
+  if (width === 1440) assert.equal(geometry.wraps[0].width, 1120);
+  assert.equal(geometry.stageLeft, geometry.wraps[0].left);
+  assert.equal(geometry.stageRight, geometry.wraps[0].right);
+  layoutResults.push({ viewport: `${width}x${height}`, ...geometry.wraps[0], pagerWidth: geometry.pagerW, visibleWords: geometry.visibleWords, horizontalOverflow: 0 });
+}
+
+async function testAct(page, act) {
+  await page.getByTestId(`step-dot-${act}`).click();
+  await page.locator(`.sc[data-active-step="${act}"]`).waitFor();
+  assert.equal(await page.getByTestId(`step-dot-${act}`).getAttribute("aria-current"), "step");
+  const caption = page.getByTestId("act-caption");
+  assert.equal(await caption.count(), 1);
+  assert.ok((await caption.innerText()).trim().split(/\s+/).length <= 12);
+  await checkStageCaption(page);
+  if (act !== 3) assert.equal(await page.getByTestId("act3-corner-dan").count(), 0);
+  captions.push(await caption.innerText());
+}
+
+async function checkStageCaption(page) {
+  const geometry = await page.getByTestId("act-caption").evaluate((caption) => {
+    const frame = document.querySelector(".dk-screen");
+    const stage = frame.getBoundingClientRect();
+    const text = caption.getBoundingClientRect();
+    return {
+      outside: !frame.contains(caption),
+      below: text.top >= stage.bottom,
+      aligned: Math.abs(text.left - stage.left) < 1 && Math.abs(text.right - stage.right) < 1,
+    };
+  });
+  assert.deepEqual(geometry, { outside: true, below: true, aligned: true });
+}
+
+async function checkWalkthroughFinish(page, act, width) {
+  const stage = page.getByTestId("desktop-frame");
+  if (act === 2) {
+    await stage.getByTestId("decision-subtitle").getByText("verified 404 hook", { exact: false }).waitFor({ timeout: 12000 });
+    const matrix = stage.getByTestId("operator-window");
+    await matrix.locator('.dk-triage-row[data-verdict="drop"][data-decided="true"]').filter({ hasText: /URGENT/ }).waitFor();
+    await matrix.locator('.dk-triage-row[data-verdict="pass"][data-decided="true"]').filter({ hasText: "404 REWRITE 2.1M EMAILS: CONFIRM" }).waitFor();
+  } else {
+    assert.equal(await stage.locator(".dk-win--term").count(), 0);
+    await stage.getByTestId("kiro-chat").getByText(/Pending queue: 0 unacked pages/).waitFor({ timeout: 10000 });
+    await stage.getByTestId("kiro-chat").locator(".dk-kl[data-tone=done]").evaluate(async (line) => {
+      await Promise.all(line.getAnimations().map((animation) => animation.finished));
+    });
+    assert.equal(await stage.locator(".dk-win--term").count(), 0);
+    assert.equal(await stage.locator(".dk-lamps .hw-led").count(), 3);
+  }
+  const geometry = await stage.evaluate((stage) => {
+    const frame = stage.getBoundingClientRect();
+    const footer = stage.querySelector(".hw-deck").getBoundingClientRect();
+    const chat = stage.querySelector('.dk-win--kiro[data-hidden="false"]');
+    const chatBounds = chat?.getBoundingClientRect();
+    const chatLog = chat?.querySelector(".dk-kiro-log");
+    const feed = stage.querySelector(".incoming-feed");
+    const rows = [...feed.querySelectorAll(".dk-row")];
+    const feedBounds = feed.getBoundingClientRect();
+    const isPartial = (row) => {
+      const { top, bottom } = row.getBoundingClientRect();
+      return top < feedBounds.bottom - 1 && bottom > feedBounds.top + 1 &&
+        (top < feedBounds.top - 1 || bottom > feedBounds.bottom + 1);
+    };
+    const drop = feed.querySelector('[data-outcome="DROP"]');
+    return {
+      deckInShot: footer.bottom <= frame.bottom + 1 && footer.right <= frame.right + 1,
+      chatInShot: !chatBounds || (chatBounds.bottom <= frame.bottom + 1 && chatBounds.left >= frame.left - 1),
+      chatFits: !chatLog || chatLog.scrollHeight <= chatLog.clientHeight + 1,
+      partialRows: rows.filter(isPartial).length,
+      dropOpacity: drop ? getComputedStyle(drop).opacity : "1",
+    };
+  });
+  assert.deepEqual(geometry, { deckInShot: true, chatInShot: true, chatFits: true, partialRows: 0, dropOpacity: "1" });
+  await checkStageCaption(page);
+  await shot(page.locator(".pg-story-inner"), `act${act}-${width}.png`);
+}
+
+async function waitDecision(page, decision) {
+  await page.locator(`[data-testid="lab-result"][data-decision="${decision}"]`).waitFor({ timeout: 15000 });
+}
+
+async function checkOfflineBoundary(page) {
+  const mode = page.getByTestId("lab-mode-badge");
+  assert.equal(await mode.innerText(), "Offline demo");
+  // A disabled transmitter initiates neither the initial API reads nor sandbox writes.
+  assert.deepEqual(await page.evaluate(() => performance.getEntriesByType("resource")
+    .filter(({ name }) => new URL(name).pathname.startsWith("/api/")).map(({ name }) => name)), []);
+  const requests = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname.startsWith("/api/")) requests.push(request.url());
+  });
+  await page.getByTestId("shift-detent-on-call").click();
+  await page.getByTestId("scenario-human-escalation").click();
+  await waitDecision(page, "PASS");
+  assert.equal(await page.getByTestId("lab-code").innerText(), "001");
+  assert.match(await page.getByTestId("lab-result").innerText(), /authored, not live/);
+  assert.deepEqual(requests, []);
+}
+
+async function checkCornerDarkroom(page) {
+  const pet = page.getByTestId("act3-corner-dan");
+  assert.equal(await pet.count(), 1);
+  const canvas = pet.locator("canvas[data-frame]");
+  const board = pet.locator(".dk-corner-pet-board");
+  await canvas.waitFor();
+  await board.evaluate((image) => image.decode());
+  await pet.scrollIntoViewIfNeeded();
+  const geometry = await pet.evaluate((element) => {
+    const ring = element.querySelector(".dk-corner-pet-ring");
+    const sprite = ring.querySelector("canvas");
+    const board = ring.querySelector("img");
+    const cel = sprite.getBoundingClientRect();
+    const bounds = ring.getBoundingClientRect();
+    const mark = board.getBoundingClientRect();
+    const hit = (x, y) => document.elementFromPoint(x, y);
+    const style = getComputedStyle(ring);
+    const review = element.closest(".dk-desktop-inner").querySelector('[data-testid="review-card"][data-hidden="false"]');
+    return {
+      roundClip: style.borderRadius === "50%" && style.overflow === "hidden",
+      squareRing: Math.abs(bounds.width - bounds.height) < 1,
+      enlarged: cel.width / bounds.width > 0.9,
+      clearOfReview: !review || bounds.top >= review.getBoundingClientRect().bottom,
+      canvasCenterVisible: hit(cel.x + cel.width / 2, cel.y + cel.height / 2) === sprite,
+      boardVisible: hit(mark.x + mark.width / 2, mark.y + mark.height / 2) === board,
+      leakedCorners: [0.015, 0.985].flatMap((x) => [0.015, 0.985].map((y) =>
+        hit(cel.x + cel.width * x, cel.y + cel.height * y) === sprite)).filter(Boolean).length,
+    };
+  });
+  assert.deepEqual(geometry, {
+    roundClip: true, squareRing: true, enlarged: true, clearOfReview: true,
+    canvasCenterVisible: true, boardVisible: true, leakedCorners: 0,
+  });
+}
+
+async function assertNoOverflow(page, label) {
+  const result = await page.evaluate(() => {
+    const wide = [...document.querySelectorAll(".sc main *")].filter((element) => {
+      if (element.closest(".dk-desktop, .sc-lab-tx, .sc-skip") || !element.checkVisibility()) return false;
+      const bounds = element.getBoundingClientRect();
+      return bounds.width > 0 && (bounds.right > innerWidth + 1 || bounds.left < -1);
+    }).map((element) => `${element.tagName}.${element.className}`).slice(0, 5);
+    return { scrollWidth: document.documentElement.scrollWidth, innerWidth, wide };
+  });
+  assert.equal(result.scrollWidth, result.innerWidth, `Horizontal overflow (${label}): ${JSON.stringify(result)}`);
+  assert.deepEqual(result.wide, [], `Elements outside the viewport (${label})`);
+}
+
+// The pinned walkthrough changes act as the page scrolls. Returns the geometry used to aim the scroll.
+async function walkthroughGeometry(page) {
+  return page.evaluate(() => {
+    const story = document.getElementById("walkthrough");
+    const pin = story.querySelector(".pg-story-pin");
+    const nav = document.querySelector(".sc-nav").getBoundingClientRect().height;
+    return {
+      pinned: story.dataset.pinned, nav, vh: innerHeight,
+      top: story.getBoundingClientRect().top + scrollY,
+      height: story.offsetHeight, pin: pin.offsetHeight,
+    };
+  });
+}
+
+async function testScrollStepping(page, label, shotName) {
+  const geo = await walkthroughGeometry(page);
+  assert.equal(geo.pinned, "true", `Walkthrough should be pinned (${label})`);
+  assert.match(await page.locator(".pg-demo-label").innerText(), /^Scripted demo · Scroll to step through the acts$/);
+  assert.ok(geo.height > geo.pin + geo.vh, `Walkthrough must be taller than its pinned stage (${label}): ${JSON.stringify(geo)}`);
+  const seg = (geo.height - geo.pin) / 3.5;
+  const at = async (offset) => {
+    await page.evaluate((y) => window.scrollTo(0, y), Math.round(geo.top - geo.nav + offset * seg));
+  };
+  for (const [act, offset] of [[1, 0.3], [2, 1.3], [3, 2.3], [4, 3.2]]) {
+    await at(offset);
+    await page.locator(`.sc[data-active-step="${act}"]`).waitFor({ timeout: 4000 });
+    assert.equal(await page.getByTestId(`step-dot-${act}`).getAttribute("aria-current"), "step");
+    const stage = await page.evaluate(() => {
+      const pin = document.querySelector(".pg-story-pin").getBoundingClientRect();
+      const frame = document.querySelector('[data-testid="desktop-frame"]').getBoundingClientRect();
+      const nav = document.querySelector(".sc-nav").getBoundingClientRect().bottom;
+      const caption = document.querySelector(".dk-act-caption").getBoundingClientRect();
+      return { pinTop: pin.top, nav, frameTop: frame.top, captionBottom: caption.bottom, vh: innerHeight };
+    });
+    assert.ok(Math.abs(stage.pinTop - stage.nav) <= 1, `Stage not pinned under the nav at act ${act} (${label}): ${JSON.stringify(stage)}`);
+    assert.ok(stage.frameTop >= stage.nav - 1 && stage.captionBottom <= stage.vh + 1, `Stage and caption not fully visible at act ${act} (${label}): ${JSON.stringify(stage)}`);
+    if (act === 2) {
+      // Let the triage beats play so the evidence shows the act, not the camera move.
+      await page.mouse.move(2, 2);
+      await page.waitForTimeout(5500);
+      await shot(page, shotName, { animations: "allow" });
+    }
+  }
+  // Scrolling back up steps back down.
+  await at(1.3);
+  await page.locator('.sc[data-active-step="2"]').waitFor({ timeout: 4000 });
+  // A real wheel gesture advances the act too.
+  await at(0.3);
+  await page.locator('.sc[data-active-step="1"]').waitFor({ timeout: 4000 });
+  await page.mouse.move(Math.round(page.viewportSize().width / 2), Math.round(page.viewportSize().height / 2));
+  await page.mouse.wheel(0, Math.round(seg * 2.1));
+  await page.locator('.sc[data-active-step="3"]').waitFor({ timeout: 4000 });
+  // A tab click lands on its act and stays there once scrolling settles.
+  await page.getByTestId("step-dot-1").click();
+  await page.locator('.sc[data-active-step="1"]').waitFor();
+  await page.waitForTimeout(900);
+  assert.equal(await page.locator(".sc").getAttribute("data-active-step"), "1");
+  // The page scrolls past the section normally: the stage leaves and the lab is reachable.
+  await page.evaluate((y) => window.scrollTo(0, y), Math.round(geo.top + geo.height - geo.nav + 40));
+  const after = await page.evaluate(() => ({
+    pinBottom: document.querySelector(".pg-story-pin").getBoundingClientRect().bottom,
+    nav: document.querySelector(".sc-nav").getBoundingClientRect().bottom,
+    labTop: document.getElementById("strategy-lab").getBoundingClientRect().top,
+    storyBottom: document.getElementById("walkthrough").getBoundingClientRect().bottom,
+    vh: innerHeight,
+  }));
+  assert.ok(after.storyBottom <= after.nav && after.pinBottom <= after.nav + 1 && after.labTop < after.vh, `Page did not scroll past the walkthrough (${label}): ${JSON.stringify(after)}`);
+  await page.evaluate((y) => window.scrollTo(0, y), Math.round(geo.top - geo.nav));
+}
+
+const LAB_MATRIX = [
+  ["deep", ["911", "404", "DROP", "DROP"]],
+  ["release", ["911", "404", "200", "DROP"]],
+  ["on-call", ["911", "404", "DROP", "001"]],
+];
+const LAB_SCENARIOS = ["latency-spike", "silent-rewrite", "auth-green", "human-escalation"];
+const POLICY_MARK = { deep: /\(404\)\. Drop routine/, release: /\(200\)\. Drop routine/, "on-call": /\(001\)\. Drop routine/ };
+
+// One test event: it enters the TX-01 log, signal99-triage reads it, then it is binned or the D1 rings.
+async function runLabEvent(page, scenario, expected) {
+  const panel = page.getByTestId("lab-panel");
+  const result = page.getByTestId("lab-result");
+  const pager = page.getByTestId("lab-pager");
+  const before = Number((await panel.locator(".stage-cue").innerText()).replace(/\D/g, ""));
+  await page.getByTestId(`scenario-${scenario}`).click();
+  {
+    await panel.and(page.locator('[data-phase="reading"]')).waitFor({ timeout: 2000 });
+    assert.equal(await result.getAttribute("data-decision"), "PENDING");
+    assert.equal(await pager.getAttribute("data-lit"), null, "D1 must stay dark while the agent reads");
+    const entering = panel.locator('[data-testid="lab-exchange-log"] .in-row.selected');
+    assert.equal(await entering.count(), 1, "The event should be the pending row in the TX-01 log");
+    assert.equal(await entering.locator(".in-tag").innerText(), "...");
+    assert.match(await panel.getByTestId("lab-decision-subtitle").innerText(), /READING/);
+    assert.equal(await page.locator(".sc-lab-policy").getAttribute("data-reading"), "true");
+  }
+  await waitDecision(page, expected === "DROP" ? "DROP" : "PASS");
+  assert.equal(await panel.getAttribute("data-phase"), "decided");
+  const latest = panel.locator('[data-testid="lab-exchange-log"] .in-row').first();
+  const reason = (await result.locator(".sc-lr-reason").innerText()).trim();
+  assert.ok(reason.length > 10, "reason shown");
+  assert.equal(await result.getByRole("link").count(), 0);
+  if (expected === "DROP") {
+    assert.equal(await pager.getAttribute("data-lit"), null, "D1 must stay dark after a DROP");
+    assert.ok(await pager.locator(".rx-lcd.off").count() === 1);
+    assert.equal(await pager.locator(".rx-lcd.ringing").count(), 0);
+    assert.equal(await latest.getAttribute("data-outcome"), "DROP");
+    assert.equal(Number((await panel.locator(".stage-cue").innerText()).replace(/\D/g, "")), before + 1);
+    assert.equal(await result.getByTestId("lab-telegram").count(), 0);
+    assert.match(await result.innerText(), /DROP · binned/);
+    assert.match(await result.innerText(), /pager stays dark/);
+    assert.equal(await result.getByTestId("lab-code").innerText(), "—");
+  } else {
+    assert.equal(await pager.getAttribute("data-lit"), "true", "D1 must light on a PASS");
+    assert.equal(await pager.locator(".rx-lcd.ringing").count(), 1);
+    assert.equal(await latest.getAttribute("data-outcome"), "PAGE");
+    const telegram = await result.getByTestId("lab-telegram").innerText();
+    assert.match(telegram, /^(911|404|200|001) [A-Z0-9 \-/:().]{1,36}$/);
+    assert.equal(telegram.slice(0, 3), expected);
+    assert.equal(telegram.length <= 40, true);
+    assert.equal(await result.getByTestId("lab-code").innerText(), telegram.slice(0, 3));
+    assert.equal(await pager.locator(".rx-lcd-text").innerText(), telegram.slice(4));
+    assert.equal(await pager.getAttribute("data-alert-code"), telegram.slice(0, 3));
+    assert.match(await panel.getByTestId("lab-decision-subtitle").innerText(), new RegExp(`${telegram.slice(0, 3)} PASS`));
+  }
+  return reason;
+}
+
+try {
+  const publicPage = await open(live ?? origin, 1440, 900, "reduce", { publicHost: true });
+  await checkOfflineBoundary(publicPage);
+  await publicPage.context().close();
+  if (live) {
+    const duty = await open(live, 1440, 900, "reduce", { search: "?ch=duty-channel" });
+    await checkOfflineBoundary(duty);
+    await duty.context().close();
+    const online = await open(live, 1440, 900, "reduce");
+    await online.locator('[data-testid="lab-mode-badge"][data-mode="live"]').waitFor({ timeout: 15000 });
+    await online.getByTestId("shift-detent-release").click();
+    await online.getByText("Shift saved", { exact: true }).waitFor();
+    assert.equal(await online.getByTestId("shift-detent-release").getAttribute("aria-checked"), "true");
+    await online.getByTestId("scenario-human-escalation").click();
+    await waitDecision(online, "DROP");
+    assert.equal(await online.getByTestId("lab-result").getByRole("link").count(), 0);
+    assert.equal(await online.getByTestId("lab-pager").getAttribute("data-lit"), null);
+    await shotSection(online, online.getByTestId("strategy-lab"), "12-lab-live-drop-1440.png");
+    await online.getByTestId("scenario-latency-spike").click();
+    await waitDecision(online, "PASS");
+    assert.match(await online.getByTestId("lab-result").innerText(), /signal99-triage · Kiro custom subagent/);
+    assert.match(await online.getByTestId("lab-telegram").innerText(), /^(911|404|200|001) [A-Z0-9 \-/:().]{1,36}$/);
+    assert.equal(await online.getByTestId("lab-pager").getAttribute("data-lit"), "true");
+    const receipt = online.getByRole("link", { name: "Open sandbox receipt" });
+    await receipt.waitFor();
+    await shotSection(online, online.getByTestId("strategy-lab"), "12-lab-live-pass-1440.png");
+    const livePager = online.getByTestId("lab-pager");
+    await livePager.getByTestId("ack").click();
+    await livePager.getByText("ACKED - PENDING").waitFor();
+    await livePager.getByTestId("log").click();
+    await livePager.getByText("NO PENDING PAGES").waitFor();
+    await receipt.press("Enter");
+    await online.getByRole("heading", { name: "Sandbox receipt" }).waitFor();
+    assert.match(await online.locator("main").innerText(), /911/);
+    assert.match(await online.locator("main").innerText(), /Page status\s+Resolved/);
+    await online.context().close();
+  }
+
+  const page = await open(origin, 1440, 900);
+  await checkLayout(page, 1440, 900);
+  await checkHeroLogWall(page);
+  const channel = await page.evaluate(() => localStorage.getItem("signal99:showcase:channel:v1"));
+  assert.match(channel ?? "", /^judge-[a-z0-9]{6}$/);
+  assert.equal(await page.locator(".sc").getAttribute("data-channel"), channel);
+
+  // Keyboard skip link, navigation, hero send and ACK.
+  await page.keyboard.press("Tab");
+  assert.equal(await page.locator(":focus").innerText(), "Skip to content");
+  assert.equal(await page.locator(":focus").evaluate((element) => getComputedStyle(element).outlineStyle), "solid");
+  await page.keyboard.press("Enter");
+  assert.equal(await page.locator(":focus").getAttribute("id"), "main-content");
+  await page.keyboard.press("Tab");
+  assert.equal(await page.locator(":focus").getAttribute("data-testid"), "hero-sim-btn");
+  await page.keyboard.press("Enter");
+  const hero = page.getByTestId("hero-pager");
+  await hero.getByText("404 MIGRATION NEEDS YOUR CALL").waitFor();
+  assert.equal(await page.getByTestId("hero-pager-status").innerText(), "404 ringing · ACK, SNOOZE, or LOG");
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await shot(page, "01-hero-1440.png");
+  await page.keyboard.press("Tab");
+  assert.equal(await page.locator(":focus").getAttribute("data-testid"), "hero-watch-cta");
+  await page.keyboard.press("Tab");
+  assert.equal(await page.locator(":focus").getAttribute("data-testid"), "ack");
+  await page.keyboard.press("Enter");
+  await hero.getByText("ACKED - PENDING").waitFor();
+  await page.getByTestId("hero-sim-btn").click();
+  assert.equal(await page.getByTestId("hero-pager-status").innerText(), "200 ringing · ACK, SNOOZE, or LOG");
+  await hero.getByTestId("snooze").click();
+  await hero.getByText("SNOOZED", { exact: true }).waitFor();
+  await hero.getByTestId("log").click();
+  await hero.getByText("ACKED - PENDING").waitFor();
+  assert.equal(await page.locator(".sc-hero .rx-d1").count(), 1);
+  await page.getByTestId("hero-log-wall").evaluate(async (wall) => {
+    await Promise.all(wall.getAnimations({ subtree: true }).map((animation) => animation.finished));
+  });
+  await shot(page, "01b-hero-1440-settled.png");
+  const still = await open(origin, 1440, 900, "reduce");
+  await checkHeroLogWall(still, true);
+  await shot(still, "01e-hero-1440-reduced.png");
+  await still.context().close();
+
+  await page.getByTestId("hero-watch-cta").click();
+  await testAct(page, 1);
+  const stage = page.getByTestId("desktop-frame");
+  const shells = await stage.evaluate((element) => {
+    const instruments = [...element.querySelectorAll(".dk-hardware")];
+    const menu = getComputedStyle(element.querySelector(".dk-menubar"));
+    return {
+      instruments: instruments.map((instrument) => ({
+        frame: instrument.matches(".dk-win") || !!instrument.querySelector(".dk-titlebar"),
+        background: getComputedStyle(instrument).backgroundColor,
+        overflow: getComputedStyle(instrument).overflow,
+      })),
+      menuRgb: menu.backgroundColor.match(/\d+/g).map(Number),
+      wallpaper: getComputedStyle(element.querySelector(".dk-wallpaper")).backgroundImage,
+    };
+  });
+  assert.deepEqual(shells.instruments, Array.from({ length: 2 }, () => ({ frame: false, background: "rgba(0, 0, 0, 0)", overflow: "visible" })));
+  assert.ok(shells.menuRgb.every((value) => value > 220));
+  assert.match(shells.wallpaper, /rgb\(236, 242, 245\)/);
+  await stage.locator(".tx-chassis").waitFor();
+  await testAct(page, 2);
+  await stage.getByTestId("operator-window").getByText("Kiro Custom Subagent · signal99-triage (zero-tool sandbox)").waitFor();
+  await checkWalkthroughFinish(page, 2, 1440);
+  const pause = page.getByTestId("walkthrough-pause");
+  await pause.press("Space");
+  assert.equal(await pause.innerText(), "Resume");
+  await page.getByTestId("walkthrough-replay").press("Enter");
+  assert.equal(await pause.innerText(), "Pause");
+
+  await testAct(page, 3);
+  const receiver = page.getByTestId("walkthrough-pager");
+  await receiver.getByText("404 MIGRATION NEEDS YOUR CALL").waitFor({ timeout: 12000 });
+  await checkCornerDarkroom(page);
+  assert.equal(await stage.locator('.dk-menubar[data-dim="true"] .dk-mb-left > *').first().evaluate((el) => getComputedStyle(el).opacity), "0.65");
+  assert.equal(await page.locator(".dk-corner-pet-ring, .sc-dan-pet-ring").count(), 1);
+  await shot(stage, "03-act3-light-desktop-1440.png");
+  await receiver.getByRole("button", { name: "Evidence" }).press("Enter");
+  const review = page.getByTestId("review-card");
+  await review.getByText("Decision needed").waitFor();
+  await checkCornerDarkroom(page);
+  await review.getByRole("button", { name: "Close" }).press("Enter");
+  await receiver.getByTestId("ack").press("Space");
+  await receiver.getByText("ACKED - PENDING").waitFor();
+  await page.getByTestId("act3-corner-dan").getByText("PINNED: 404 MIGRATION").waitFor();
+  await testAct(page, 4);
+  await page.getByTestId("kiro-chat").getByText(/Deep focus for 2h/).waitFor({ timeout: 10000 });
+  await page.getByTestId("kiro-chat").getByText(/caught fake URGENT!! style nit/).waitFor({ timeout: 10000 });
+  await page.getByTestId("decision-subtitle").getByText("DEEP ACTIVE").waitFor({ timeout: 10000 });
+  // Act 4 chat agent is Dead-Line Dan; the earlier transcription-error name must not appear.
+  assert.match(await page.getByTestId("kiro-chat").locator(".dk-title").innerText(), /^Dead-Line Dan$/);
+  await page.getByTestId("kiro-chat").getByText("Message Dead-Line Dan...").waitFor();
+  assert.match(await page.getByTestId("decision-subtitle").innerText(), /DEAD-LINE DAN/);
+  assert.doesNotMatch(await page.locator("body").innerText(), /99\.DIN/i);
+  await checkWalkthroughFinish(page, 4, 1440);
+
+  // Scroll-driven acts, on the desktop stage.
+  await page.waitForTimeout(700);
+  await testScrollStepping(page, "desktop", "02b-walkthrough-midscroll-1440.png");
+
+  // Strategy Lab: slider, read-only policy, and the animated TX-01 + D1 panel.
+  const lab = page.getByTestId("strategy-lab");
+  const result = page.getByTestId("lab-result");
+  await lab.scrollIntoViewIfNeeded();
+  assert.equal(await page.getByTestId("lab-mode-badge").innerText(), "Offline demo");
+  assert.match(await lab.innerText(), /Native Claude Code and Codex approval alerts bypass shift rules/);
+  assert.equal(await lab.locator("textarea, input, [contenteditable=true]").count(), 0, "No editable prompt in the lab");
+  assert.equal(await lab.locator('[data-testid^="shift-btn-"], [data-testid="lab-intent-input"]').count(), 0);
+  assert.doesNotMatch(await lab.innerText(), /after hours/i);
+  const slider = lab.getByTestId("shift-slider");
+  assert.deepEqual(await slider.getByRole("radio").allInnerTexts(), ["DEEP", "RELEASE", "ON-CALL"]);
+  assert.equal(await slider.locator(".shift-groove .shift-knob").count(), 1);
+  assert.equal(await lab.getByRole("radiogroup").count(), 1);
+  assert.equal(await lab.getByRole("radio").count(), 3);
+  assert.equal(await slider.getAttribute("data-position"), "0");
+  assert.equal(await lab.getByTestId("lab-exchange-window").locator(".tx-chassis").count(), 1);
+  assert.ok((await lab.locator(".sc-lab-tx").boundingBox()).height > 400);
+  assert.equal(await lab.locator(".rx-d1").count(), 1);
+  assert.equal(await lab.locator(".sc-dan-pet-ring, .dk-corner-pet-ring").count(), 0);
+  const policy = lab.getByTestId("lab-policy");
+  assert.equal(await policy.evaluate((element) => element.tagName === "P" && !element.isContentEditable), true);
+  const policies = {};
+  const offlineWrites = [];
+  page.on("request", (request) => { if (request.method() === "POST") offlineWrites.push(request.url()); });
+
+  // Keyboard: arrows move the knob and the read-only policy follows.
+  await slider.getByRole("radio", { name: "DEEP" }).focus();
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await slider.getAttribute("data-position"), "1");
+  assert.equal(await slider.getByRole("radio", { name: "RELEASE" }).getAttribute("aria-checked"), "true");
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await slider.getAttribute("data-position"), "2");
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await slider.getAttribute("data-position"), "0", "Slider wraps within three positions");
+  const indicator = lab.getByTestId("lab-shift-indicator");
+  assert.equal(await indicator.innerText(), "SHIFT · DEEP");
+
+  for (const [shift, outcomes] of LAB_MATRIX) {
+    await page.getByTestId(`shift-detent-${shift}`).click();
+    assert.equal(await page.getByTestId(`shift-detent-${shift}`).getAttribute("aria-checked"), "true");
+    assert.equal(await slider.getAttribute("data-position"), String(LAB_MATRIX.findIndex(([name]) => name === shift)));
+    policies[shift] = await policy.innerText();
+    assert.match(policies[shift], POLICY_MARK[shift]);
+    assert.equal(await indicator.innerText(), `SHIFT · ${shift.toUpperCase()}`);
+    for (const [index, scenario] of LAB_SCENARIOS.entries()) {
+      await runLabEvent(page, scenario, outcomes[index]);
+    }
+  }
+  assert.equal(new Set(Object.values(policies)).size, 3, "The policy sentence changes with the slider");
+  assert.equal(new Set(LAB_MATRIX.map(([, outcomes]) => JSON.stringify(outcomes))).size, 3);
+
+  // Offline labelling and no writes.
+  await page.getByTestId("shift-detent-deep").click();
+  await page.getByTestId("scenario-auth-green").click();
+  await waitDecision(page, "DROP");
+  assert.match(await result.innerText(), /authored, not live/);
+  assert.equal(await result.getByText("Offline demo").count(), 0);
+  assert.equal(await result.getByText("signal99-triage · Kiro custom subagent (zero tools)").count(), 0);
+  assert.deepEqual(offlineWrites, []);
+  await assertNoOverflow(page, "lab drop 1440");
+  await shotSection(page, lab, "04a-lab-drop-1440.png");
+
+  await page.getByTestId("scenario-silent-rewrite").click();
+  await waitDecision(page, "PASS");
+  assert.equal(await result.getByTestId("lab-telegram").innerText(), "404 REWRITE 2.1M EMAILS: CONFIRM");
+  assert.match(await result.innerText(), /signal99-triage example \(authored, not live\)/);
+  // The pager keys still work on the lab D1.
+  const labPager = page.getByTestId("lab-pager");
+  await labPager.getByTestId("ack").click();
+  await labPager.getByText("ACKED - PENDING").waitFor();
+  assert.equal(await labPager.locator(".rx-lcd.ringing").count(), 0);
+  await assertNoOverflow(page, "lab pass 1440");
+  await shotSection(page, lab, "04b-lab-pass-1440.png");
+  // Changing the slider clears the panel and darkens the D1.
+  await page.getByTestId("shift-detent-release").click();
+  await page.locator('[data-testid="lab-result"]:not([data-decision])').waitFor({ timeout: 2000 });
+  await page.locator('[data-testid="lab-pager"]:not([data-lit])').waitFor({ timeout: 2000 });
+
+  // Install: three full-width rows, Crew first and primary.
+  const system = page.getByTestId("showcase-system");
+  await system.scrollIntoViewIfNeeded();
+  const installOrder = await system.evaluate((section) => {
+    const container = section.querySelector(".sc-container").getBoundingClientRect();
+    return [...section.querySelectorAll('[data-testid^="install-row-"]')].map((row) => {
+      const box = row.getBoundingClientRect();
+      return {
+        id: row.dataset.testid, order: row.dataset.order, top: box.top, bottom: box.bottom,
+        fullWidth: Math.abs(box.left - container.left) < 1 && Math.abs(box.right - container.right) < 1,
+        primary: row.classList.contains("sc-install-row--primary"),
+        titleSize: parseFloat(getComputedStyle(row.querySelector("h3")).fontSize),
+        buttons: row.querySelectorAll("button").length,
+        prompts: row.querySelectorAll("pre.sc-install-prompt").length,
+      };
+    });
+  });
+  assert.deepEqual(installOrder.map((row) => row.id), ["install-row-crew", "install-row-kiro", "install-row-claude-codex"]);
+  assert.ok(installOrder.every((row) => row.fullWidth), `Install rows not full width: ${JSON.stringify(installOrder)}`);
+  assert.ok(installOrder[0].bottom <= installOrder[1].top && installOrder[1].bottom <= installOrder[2].top, "Install rows are stacked vertically");
+  assert.deepEqual(installOrder.map((row) => row.primary), [true, false, false]);
+  assert.ok(installOrder[0].titleSize > installOrder[1].titleSize && installOrder[1].titleSize === installOrder[2].titleSize);
+  assert.deepEqual(installOrder.map((row) => row.buttons), [0, 1, 1]);
+  assert.deepEqual(installOrder.map((row) => row.prompts), [0, 1, 0]);
+  const crewText = await page.getByTestId("install-crew").innerText();
+  for (const expected of ["Kiro Crew 0.14.1", "tar -xzf signal99-crew.tar.gz", 'kirocrew app install "$PWD/signal99"', "0.2.1 SIGNAL-99 sidebar", "first-run check", "binned", "404 blocker", "ACK", "Dead-Line Dan"]) {
+    assert.ok(crewText.includes(expected), `Crew steps missing: ${expected}`);
+  }
+  for (const stale of ["Open Receiver", "Open Pager Chat", "Allow once", "SIGNAL-99 READY"]) {
+    assert.ok(!crewText.includes(stale), `Crew steps still describe the old flow: ${stale}`);
+  }
+  assert.equal(await page.getByTestId("install-crew").locator("li").count(), 4);
+  const releases = page.getByTestId("install-row-crew").getByRole("link");
+  assert.equal(await releases.count(), 1);
+  assert.equal(await page.getByTestId("install-crew").locator("li").first().getByRole("link").count(), 1);
+  assert.equal(await releases.getAttribute("href"), "https://github.com/leftlive/signal99/releases");
+  assert.equal(await releases.getAttribute("target"), "_blank");
+  assert.deepEqual((await releases.getAttribute("rel")).split(/\s+/).sort(), ["noopener", "noreferrer"]);
+  assert.equal(await releases.evaluate((link) => getComputedStyle(link).textDecorationLine), "underline");
+  const promptBox = page.getByTestId("install-prompt");
+  await promptBox.waitFor();
+  assert.equal(await promptBox.isVisible(), true);
+  const shownPrompt = await promptBox.evaluate((element) => element.textContent);
+  assert.ok(shownPrompt.includes("signal99-skill.tar.gz from https://github.com/leftlive/signal99/releases") && shownPrompt.includes("skills/signal99/SKILL.md"));
+  for (const id of ["kiro", "claude-codex"]) {
+    const button = page.getByTestId(`install-${id}`);
+    const card = button.locator("xpath=ancestor::article");
+    const height = (await card.boundingBox()).height;
+    await page.evaluate(() => navigator.clipboard.writeText("stale"));
+    await button.press("Enter");
+    await button.getByText("Copied", { exact: true }).waitFor();
+    await page.getByTestId(`install-${id}-status`).getByText("Copied", { exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), shownPrompt, `Copied prompt for ${id} must match the visible prompt`);
+    assert.equal((await card.boundingBox()).height, height);
+    await button.getByText("Copied", { exact: true }).waitFor({ state: "detached", timeout: 3200 });
+    assert.equal(await page.getByTestId(`install-${id}-status`).textContent().then((text) => text.trim()), "");
+  }
+  assert.equal(await page.locator(".sc-code-legend dt").count(), 4);
+  await assertNoOverflow(page, "install 1440");
+  await shotSection(page, system, "05-install-1440.png");
+
+  for (const [width, height] of [[1024, 768], [390, 844]]) {
+    const narrow = await open(origin, width, height, "reduce");
+    await checkLayout(narrow, width, height);
+    await checkHeroLogWall(narrow, true);
+    if (width === 390) await shot(narrow, "01c-hero-390-reduced.png");
+    await narrow.getByTestId("hero-sim-btn").click();
+    await narrow.getByTestId("hero-pager").getByTestId("ack").click();
+    await narrow.getByTestId("hero-pager").getByText("ACKED - PENDING").waitFor();
+    await narrow.getByTestId("hero-watch-cta").click();
+    await testAct(narrow, 2);
+    await checkWalkthroughFinish(narrow, 2, width);
+    await narrow.getByTestId("step-dot-3").click();
+    await narrow.getByTestId("walkthrough-pager").getByText("404 MIGRATION NEEDS YOUR CALL").waitFor({ timeout: 12000 });
+    await checkCornerDarkroom(narrow);
+    if (width === 390) {
+      await narrow.getByRole("button", { name: "Open review", exact: true }).press("Enter");
+      await narrow.locator("#compact-review").waitFor();
+      await narrow.getByRole("button", { name: "ACK page", exact: true }).press("Space");
+      await narrow.getByRole("button", { name: "ACKED", exact: true }).waitFor();
+      await checkCornerDarkroom(narrow);
+    }
+    await shot(narrow.getByTestId("desktop-frame"), `act3-${width}.png`);
+    await testAct(narrow, 4);
+    await checkWalkthroughFinish(narrow, 4, width);
+    assert.equal(await narrow.getByTestId("walkthrough-section").getAttribute("data-pinned"), "false", "Reduced motion drops scroll pinning");
+    assert.equal(await narrow.getByTestId("walkthrough-scroll-hint").count(), 0);
+    await narrow.getByTestId("shift-detent-on-call").click();
+    await narrow.getByTestId("scenario-auth-green").click();
+    await waitDecision(narrow, "DROP");
+    assert.equal(await narrow.getByTestId("lab-pager").getAttribute("data-lit"), null);
+    await narrow.getByTestId("scenario-human-escalation").click();
+    await waitDecision(narrow, "PASS");
+    assert.equal(await narrow.getByTestId("lab-pager").getAttribute("data-lit"), "true");
+    assert.equal(await narrow.getByTestId("lab-code").innerText(), "001");
+    await shotSection(narrow, narrow.getByTestId("strategy-lab"), `lab-on-call-${width}.png`);
+    await assertNoOverflow(narrow, `lab ${width}`);
+    await narrow.getByTestId("install-kiro").scrollIntoViewIfNeeded();
+    assert.equal(await narrow.getByTestId("install-prompt").isVisible(), true);
+    const commands = await narrow.locator(".sc-install-code").evaluateAll((blocks) => blocks.map((block) => ({
+      contained: block.getBoundingClientRect().right <= block.closest("article").getBoundingClientRect().right,
+      scrolls: getComputedStyle(block).overflowX === "auto",
+      noWrap: getComputedStyle(block).whiteSpace === "pre",
+      overflowsInside: block.scrollWidth > block.clientWidth,
+    })));
+    assert.equal(commands.length, 2);
+    assert.ok(commands.every(({ contained, scrolls, noWrap }) => contained && scrolls && noWrap));
+    if (width === 390) {
+      assert.ok(commands.some(({ overflowsInside }) => overflowsInside));
+      assert.equal(await narrow.getByTestId("lab-exchange-window").locator(".hw-deck").isVisible(), false);
+      assert.ok((await narrow.getByTestId("lab-dan-stage").boundingBox()).width > 200);
+      assert.equal(await narrow.getByTestId("lab-result").locator(".sc-lr-decision").evaluate((el) => getComputedStyle(el).fontSize), "19px");
+    }
+    await assertNoOverflow(narrow, `install ${width}`);
+    await shotSection(narrow, narrow.getByTestId("showcase-system"), `install-${width}.png`);
+    if (width === 390) {
+      await narrow.evaluate(() => window.scrollTo(0, 0));
+      await shot(narrow, "06-mobile-390-full.png", { fullPage: true });
+    }
+    await narrow.context().close();
+  }
+
+  // Mobile and tablet with motion allowed: the stage pins and scroll steps the acts.
+  for (const [width, height] of [[1024, 768], [390, 844]]) {
+    const moving = await open(origin, width, height);
+    await checkLayout(moving, width, height);
+    await checkHeroLogWall(moving);
+    if (width === 390) await shot(moving, "01d-hero-390-streaming.png");
+    await assertNoOverflow(moving, `hero ${width} motion`);
+    await moving.evaluate(() => document.getElementById("walkthrough").scrollIntoView());
+    await testScrollStepping(moving, `${width}`, `02c-walkthrough-midscroll-${width}.png`);
+    await assertNoOverflow(moving, `walkthrough ${width}`);
+    await moving.getByTestId("strategy-lab").scrollIntoViewIfNeeded();
+    await runLabEvent(moving, "latency-spike", "911");
+    // On the stacked layout the panel is scrolled into view when an event is sent.
+    const inView = await moving.getByTestId("lab-panel").evaluate((element) => {
+      const box = element.getBoundingClientRect();
+      return box.top < innerHeight && box.bottom > 0;
+    });
+    assert.equal(inView, true);
+    await assertNoOverflow(moving, `lab ${width} motion`);
+    if (width === 390) await shot(moving, "07-mobile-390-lab-pass.png");
+    await moving.context().close();
+  }
+
+  for (const [route, selector] of [["/", ".tx-chassis"], ["/?showcase=1", '.sc h1'], [`/pager?ch=${channel}`, ".rx-d1"]]) {
+    const response = await page.goto(new URL(route, origin).href);
+    assert.equal(response.status(), 200);
+    await page.locator(selector).first().waitFor();
+  }
+  assert.deepEqual(external, []);
+  assert.deepEqual(errors, []);
+  console.log(JSON.stringify({ status: "PASS", layoutResults, captions, offlineMatrix: LAB_MATRIX, liveFixture: Boolean(live), screenshots: shots ?? null, externalRequests: external.length, browserErrors: errors.length }, null, 2));
+} finally {
+  await browser.close();
+}

@@ -43,6 +43,7 @@ demo/
 
 # local workspace
 _resources/*
+!_resources/README.md
 .env*
 !.env.example
 .claude/settings.local.json
@@ -50,12 +51,8 @@ _resources/*
 # spec 04 duty state, scratch workdirs, evidence (regenerable)
 .signal99/
 
-# Keep local demo captures out of the public repository
-docs/spec04-demo/*
-!docs/spec04-demo/README.md
+# spec 04: archived evidence logs are part of the delivery record (redacted)
+!docs/spec04-demo/evidence/**/*.log
 
-# Spec 05 and development hook captures stay local
-docs/spec05-demo/*
-!docs/spec05-demo/README.md
-docs/dev-hooks-demo/*
-!docs/dev-hooks-demo/README.md
+# GitHub Pages build output
+apps/web/dist-pages/

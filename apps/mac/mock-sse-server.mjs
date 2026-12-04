@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Tiny mock of SIGNAL-99 GET /api/stream/:channelId for the Mac pager spike.
- * Default port 8788.
+ * Default port 8788 — this machine's 8787 is already taken by another process.
  *
  * Events match the live server: init, then one PASS signal, plus heartbeats.
  * POST /api/page emits another signal to already-connected clients.
@@ -34,10 +34,10 @@ function pageEvent(channelId = "demo", o = {}) {
         urgency_code: o.code ?? "001",
         pager_text: o.text ?? "SPIKE PAGE - ONE RING",
         reason: "Mac pager tech spike",
-        mode: "local-fallback",
+        mode: "explicit",
       },
     },
-    mode: "local-fallback",
+    mode: "explicit",
   };
 }
 
@@ -83,7 +83,7 @@ const server = http.createServer((req, res) => {
       channelId,
       rules: { directive: "spike mock", active: true },
       signals: [],
-      mode: "local-fallback",
+      mode: "explicit",
     });
     clients.add(res);
     const pageTimer = setTimeout(() => {

@@ -42,11 +42,11 @@ export type PageUserInput = z.infer<typeof pageUserInputSchema>;
  * Triage outcome object returned from the webhook 202 response.
  */
 export interface TriageOutcome {
-  decision: 'PASS' | 'DROP';
-  urgency_code: '911' | '404' | '200' | '001';
+  decision: 'PASS' | 'DROP' | 'PENDING';
+  urgency_code: '911' | '404' | '200' | '001' | '';
   pager_text: string;
   reason: string;
-  mode: 'llm' | 'local-fallback';
+  mode: 'kiro' | 'explicit' | 'recorded' | 'pending';
 }
 
 /**
@@ -64,11 +64,11 @@ export interface WebhookResponse {
  * Tool result shape for the page_user tool.
  */
 export interface PageUserToolResult {
-  decision: 'PASS' | 'DROP';
-  urgency_code: '911' | '404' | '200' | '001';
+  decision: 'PASS' | 'DROP' | 'PENDING';
+  urgency_code: '911' | '404' | '200' | '001' | '';
   pager_text: string;
   reason: string;
-  mode: 'llm' | 'local-fallback';
+  mode: 'kiro' | 'explicit' | 'recorded' | 'pending';
   hint?: '911' | '404' | '200' | '001';
   hint_agrees?: boolean;
   signal_id: string;
@@ -106,7 +106,7 @@ export interface PostToWebhookFn {
 export const pageUserToolDefinition = {
   name: 'page_user',
   description:
-    'Page the operator through the SIGNAL-99 one-way pager. The message goes through the same AI triage as every other signal: only emergencies reach the pager, everything else is logged silently. Returns the triage decision.',
+    'Submit an event to the SIGNAL-99 one-way pager for ordinary triage. Returns the decision of the receiving server.',
   inputSchema: {
     type: 'object' as const,
     properties: {
@@ -151,7 +151,8 @@ export const pageUserToolDefinition = {
  */
 export async function handlePageUser(
   input: unknown,
-  postToWebhook: PostToWebhookFn
+  postToWebhook: PostToWebhookFn,
+  resolveUrl = resolveWebhookUrl,
 ): Promise<{ content: Array<{ type: 'text'; text: string }>; isError: boolean }> {
   // 1. Validate input with Zod
   let parsed: PageUserInput;
@@ -182,7 +183,7 @@ export async function handlePageUser(
   // 2. Resolve webhook URL
   let webhookUrl: string;
   try {
-    webhookUrl = resolveWebhookUrl();
+    webhookUrl = resolveUrl();
   } catch (err) {
     if (err instanceof ConfigError) {
       return {

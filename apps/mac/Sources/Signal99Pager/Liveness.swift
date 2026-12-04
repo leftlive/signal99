@@ -58,6 +58,7 @@ enum MenuStatus: Equatable, Sendable {
 @MainActor
 final class LinkMonitor {
     private(set) var sseOpen = false
+    private(set) var hasInitial = false
     private(set) var lastEvent: Date?
     private var live: ServerLiveness?
     private var liveAt: Date?
@@ -79,17 +80,18 @@ final class LinkMonitor {
 
     /// New server/channel: forget presence and give the new link a fresh start.
     func reset() {
-        sseOpen = false; lastEvent = nil; live = nil; liveAt = nil
+        sseOpen = false; hasInitial = false; lastEvent = nil; live = nil; liveAt = nil
         everOpened = false; startedAt = Date()
         tick()
     }
 
     func opened() { sseOpen = true; everOpened = true; lastEvent = Date(); tick() }
-    func closed() { sseOpen = false; tick() }
+    func closed() { sseOpen = false; hasInitial = false; tick() }
     func activity() { lastEvent = Date() }
 
     func event(_ e: StreamEvent) {
         lastEvent = Date()
+        if case .initial = e { hasInitial = true }
         switch e {
         case .initial(_, let l), .heartbeat(let l), .signal(_, let l):
             if let l { live = l; liveAt = Date() }

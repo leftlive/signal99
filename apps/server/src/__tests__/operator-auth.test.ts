@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkOperatorAuth, loadOperatorToken } from "../operator-auth.js";
 import { resolveOperatorToken, workspaceRoots } from "../operator-token.js";
-import { geminiEndpoint } from "../triage.js";
 
 const dirs: string[] = [];
 function home(): string {
@@ -166,7 +165,7 @@ describe("local credential I/O errors only disable operator writes", () => {
     chmodSync(join(h, ".signal99", "operator.token"), 0o000);
     const app = new Hono();
     mountPageRoutes(app, loadOperatorToken({ HOME: h }).token);
-    const r = await ingestSignal("io-ch", { source: "t", content: "Stripe 504 on prod" });
+    const r = await ingestSignal("io-ch", { source: "t", content: "Stripe 504 on prod", urgency_hint: "911" }, "operator");
     if (r.status !== 202) throw new Error("ingest");
     expect((await app.request("/api/pages/io-ch")).status).toBe(200);
     expect((await app.request(`/api/pages/io-ch/${r.body.id}/ack`, { method: "POST" })).status).toBe(200);
@@ -197,13 +196,5 @@ describe("checkOperatorAuth", () => {
     expect(checkOperatorAuth(undefined, t)).toBe(false);
     expect(checkOperatorAuth(`bearer ${t}`, t)).toBe(false);
     expect(checkOperatorAuth(`Bearer ${t.slice(1)}`, t)).toBe(false);
-  });
-});
-
-describe("mock model endpoint is loopback only (REQ-107 test support)", () => {
-  it("accepts only http loopback overrides", () => {
-    expect(geminiEndpoint({})).toMatch(/^https:\/\/generativelanguage\.googleapis\.com\//);
-    expect(geminiEndpoint({ SIGNAL99_GEMINI_ENDPOINT: "http://127.0.0.1:9911/m" })).toBe("http://127.0.0.1:9911/m");
-    expect(() => geminiEndpoint({ SIGNAL99_GEMINI_ENDPOINT: "https://evil.example/m" })).toThrow();
   });
 });

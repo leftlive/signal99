@@ -3,18 +3,15 @@
 // Pure of HTTP: the Hono handler does rate limiting and JSON parsing, then
 // calls ingestSignal(). Tested directly in __tests__/signal-ingest.test.ts.
 
-import {
-  broadcast,
-  findByDedupKey,
-  getOrCreateChannel,
-  storeSignal,
-  type SignalRecord,
-} from "./store.js";
-import { aiStatus, applyHardSanitizer, effectiveMode, triage, type TriageOutcome } from "./triage.js";
+import { randomBytes } from "node:crypto";
+import { findByDedupKey, getOrCreateChannel, type SignalRecord } from "./store.js";
+import { pending, type TriageOutcome, type UrgencyCode } from "./triage.js";
 import { evidenceLinkChannelOk } from "./evidence-route.js";
-import { createPage, findPendingPageByDedupKey } from "./pages.js";
+import { sanitizePagerText } from "./sanitizer.js";
+import { findPageReceiptByDedupKey } from "./pages.js";
+import { enqueue, findAnalysisReceipt, publishSignal } from "./analysis-queue.js";
 
-const VALID_CODES = ["911", "404", "200", "001"];
+const VALID_CODES = ["911", "404", "200", "001"] as const;
 
 /** Optional evidence link (spec 04, REQ-74). */
 export const LINK_MAX_LEN = 2048;
@@ -22,6 +19,7 @@ export const LINK_MAX_LEN = 2048;
 export const DEDUP_KEY_RE = /^[A-Za-z0-9._:-]{1,128}$/;
 
 export type IngestResult =
+  | { status: 429; body: { error: "analysis_queue_full"; message: string } }
   | { status: 400; body: { error: "bad_request"; message: string } }
   | {
       status: 202;
@@ -60,8 +58,6 @@ export function validateDedupKey(raw: unknown): { ok: true; key?: string } | { o
   return { ok: true, key: raw };
 }
 
-let signalCounter = 0;
-
 function duplicateOf(channelId: string, sig: Pick<SignalRecord, "id" | "triage">): IngestResult {
   return {
     status: 202,
@@ -69,90 +65,84 @@ function duplicateOf(channelId: string, sig: Pick<SignalRecord, "id" | "triage">
   };
 }
 
-export async function ingestSignal(channelId: string, body: unknown): Promise<IngestResult> {
+export type Intake = "ordinary" | "operator" | "approval" | "crew";
+
+export async function ingestSignal(channelId: string, body: unknown, intake: Intake = "ordinary", demonstration = false): Promise<IngestResult> {
+  const operatorPage = intake !== "ordinary";
   const b = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
   const bad = (message: string): IngestResult => ({ status: 400, body: { error: "bad_request", message } });
 
-  if (typeof b.source !== "string" || b.source.trim() === "") return bad("`source` (string) is required.");
-  if (typeof b.content !== "string" || b.content.trim() === "") return bad("`content` (string) is required.");
-  if (typeof b.sender !== "undefined" && typeof b.sender !== "string") return bad("`sender` must be a string.");
+  if (typeof b.source !== "string" || b.source.trim() === "" || b.source.length > 128) return bad("`source` (string) is required.");
+  if (typeof b.content !== "string" || b.content.trim() === "" || b.content.length > 4096) return bad("`content` (string) is required.");
+  if (typeof b.sender !== "undefined" && (typeof b.sender !== "string" || b.sender.length > 128)) return bad("`sender` must be a string.");
   const link = validateLink(b.link);
   if (!link.ok) return bad(link.message);
+  if (intake === "crew" && link.link && new URL(link.link).pathname.startsWith("/evidence/")) {
+    return bad("Duty evidence links require the verified Operator workflow.");
+  }
   if (link.link && !evidenceLinkChannelOk(link.link, channelId)) {
     return bad("`link` points at another channel's evidence; a signal may only link evidence under /evidence/<its channel>/.");
   }
   const dedup = validateDedupKey(b.dedup_key);
   if (!dedup.ok) return bad(dedup.message);
+  if (!demonstration && dedup.key?.startsWith("demo:")) return bad("Reserved demonstration key prefix.");
+  if (intake !== "approval" && /^ext:(codex|claude):/.test(dedup.key ?? "")) return bad("Reserved deduplication key prefix.");
+
+  const key = dedup.key && (intake === "crew" ? `crew/${dedup.key}` : dedup.key);
 
   // urgency_hint: advisory, silently ignored when invalid (spec 03, REQ-52)
-  const urgencyHint =
-    typeof b.urgency_hint === "string" && VALID_CODES.includes(b.urgency_hint) ? b.urgency_hint : undefined;
+  const urgencyHint = VALID_CODES.find((code) => code === b.urgency_hint) ??
+    (intake === "crew" && b.urgency_hint === undefined ? "001" : undefined);
 
+  let addressed: TriageOutcome | undefined;
+  if (operatorPage) {
+    if (!urgencyHint) return bad("An operator page requires a valid urgency_hint.");
+    const sanitized = sanitizePagerText(b.content);
+    if (!sanitized.ok) return bad("Operator page text is empty after sanitization.");
+    addressed = { decision: "PASS", urgency_code: urgencyHint, pager_text: sanitized.text,
+      reason: intake === "approval" ? "Verified approval event." : intake === "crew" ? "Authorized Crew page." : "Explicit operator page.",
+      mode: "explicit" };
+  }
   const ch = getOrCreateChannel(channelId);
 
   // Pending pages outlive the signal window (REQ-141). Keep REQ-77's
   // window and in-flight checks for signals without a pending page.
-  if (dedup.key) {
-    const pendingPage = findPendingPageByDedupKey(channelId, dedup.key);
-    if (pendingPage) {
-      const { page } = pendingPage;
-      const triage = pendingPage.triage ?? {
+  if (key) {
+    const receipt = findPageReceiptByDedupKey(channelId, key, operatorPage);
+    if (receipt) {
+      const { page, signalId } = receipt;
+      const triage = receipt.triage ?? {
         decision: "PASS",
-        urgency_code: page.code as TriageOutcome["urgency_code"],
-        pager_text: page.text,
-        reason: "duplicate of a pending page",
-        mode: effectiveMode(),
+        urgency_code: (page?.code ?? "001") as UrgencyCode,
+        pager_text: page?.text ?? "",
+        reason: "Previously recorded pending page.",
+        mode: "recorded",
       };
-      console.log(`[dedup] ${page.signalId} duplicate key (pending page), not re-broadcast`);
-      return duplicateOf(channelId, { id: page.signalId, triage });
+      console.log(`[dedup] ${signalId} duplicate page key, not re-broadcast`);
+      return duplicateOf(channelId, { id: signalId, triage });
     }
-    const stored = findByDedupKey(ch, dedup.key);
-    if (stored) {
-      console.log(`[dedup] ${stored.id} duplicate key, not re-broadcast`);
-      return duplicateOf(channelId, stored);
-    }
-    const pending = ch.pendingByDedupKey.get(dedup.key);
-    if (pending) {
-      const sig = await pending;
-      console.log(`[dedup] ${sig.id} duplicate key (in flight), not re-broadcast`);
-      return duplicateOf(channelId, sig);
-    }
+    const analysis = !operatorPage && findAnalysisReceipt(channelId, key);
+    if (analysis) return duplicateOf(channelId, analysis);
+    const stored = findByDedupKey(ch, key, operatorPage);
+    if (stored) return duplicateOf(channelId, stored);
   }
-
-  const work = (async (): Promise<SignalRecord> => {
-    signalCounter += 1;
-    const sigId = `sig_${Date.now().toString(36)}_${signalCounter}`;
-    const t0 = Date.now();
-    let outcome: TriageOutcome = await triage(ch.directive, b.content as string);
-    outcome = applyHardSanitizer(outcome);
-    // REQ-21: ids + decision + timing only, never content
-    console.log(`[triage] ${sigId} ${outcome.decision} ${outcome.urgency_code} mode=${outcome.mode} ${Date.now() - t0}ms`);
-    const signal: SignalRecord = {
-      id: sigId,
-      channelId,
-      source: b.source as string,
-      sender: (b.sender as string | undefined) ?? null,
-      content: b.content as string,
-      receivedAt: new Date().toISOString(),
-      triage: outcome,
-      urgencyHint,
-    };
-    // Additive fields only when present, so spec 03 payloads stay identical (REQ-78).
-    if (link.link) signal.link = link.link;
-    if (dedup.key) signal.dedupKey = dedup.key;
-    storeSignal(ch, signal);
-    // Spec 05 REQ-90: a PASS signal becomes a page, pending until resolved.
-    const page = createPage(signal);
-    // REQ-107: carry current health so a live console updates its badge without polling.
-    await broadcast(ch, { type: "signal", signal, mode: outcome.mode, health: { mode: effectiveMode(), ai: aiStatus() }, ...(page ? { page } : {}) });
-    return signal;
-  })();
-
-  if (dedup.key) ch.pendingByDedupKey.set(dedup.key, work);
-  try {
-    const signal = await work;
-    return { status: 202, body: { id: signal.id, channelId, queued: true, triage: signal.triage } };
-  } finally {
-    if (dedup.key) ch.pendingByDedupKey.delete(dedup.key);
+  const signal: SignalRecord = {
+    id: `sig_${Date.now().toString(36)}_${BigInt("0x" + randomBytes(16).toString("hex"))}`,
+    channelId,
+    source: b.source,
+    sender: (b.sender as string | undefined) ?? null,
+    content: b.content,
+    receivedAt: new Date().toISOString(),
+    triage: addressed ?? pending(),
+    urgencyHint,
+    delivery: operatorPage ? "explicit" : "ordinary",
+  };
+  if (demonstration) signal.demonstration = true;
+  if (link.link) signal.link = link.link;
+  if (key) signal.dedupKey = key;
+  if (addressed) await publishSignal(signal);
+  else if (!enqueue(signal, ch.directive, ch.active)) {
+    return { status: 429, body: { error: "analysis_queue_full", message: "Kiro queue is full. Retry this request later." } };
   }
+  return { status: 202, body: { id: signal.id, channelId, queued: true, triage: signal.triage } };
 }

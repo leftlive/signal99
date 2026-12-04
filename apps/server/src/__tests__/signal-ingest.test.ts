@@ -22,8 +22,8 @@ describe("ingestSignal (spec 04: link + dedup_key, spec 03 compatibility)", () =
     expect(Object.keys(r.body).sort()).toEqual(["channelId", "id", "queued", "triage"]);
     if (r.status !== 202) throw new Error("unreachable");
     expect(r.body.queued).toBe(true);
-    expect(r.body.triage.decision).toBe("PASS");
-    expect(r.body.triage.urgency_code).toBe("911");
+    expect(r.body.triage.decision).toBe("PENDING");
+    expect(r.body.triage.urgency_code).toBe("");
     expect(events).toHaveLength(1);
     const sig = events[0]!.signal as Record<string, unknown>;
     expect(sig).not.toHaveProperty("link");
@@ -33,7 +33,7 @@ describe("ingestSignal (spec 04: link + dedup_key, spec 03 compatibility)", () =
   it("REQ-74: stores the link beside the telegram and never inside pager_text", async () => {
     const events = capture("c2");
     const link = "http://localhost:8799/evidence/c2/d1/#ready";
-    const r = await ingestSignal("c2", { source: "kiro-operator", content: "FIX-SLUG done - tests pass, review", link });
+    const r = await ingestSignal("c2", { source: "kiro-operator", content: "FIX-SLUG done - tests pass, review", urgency_hint: "200", link }, "operator");
     expect(r.status).toBe(202);
     const sig = events[0]!.signal as { link: string; triage: { pager_text: string } };
     expect(sig.link).toBe(link);
@@ -101,12 +101,12 @@ describe("ingestSignal (spec 04: link + dedup_key, spec 03 compatibility)", () =
     expect(r.status).toBe(400);
   });
 
-  it("AC-6: an ordinary event is dropped and recorded, never PASS", async () => {
+  it("an ordinary event is recorded before the Kiro decision", async () => {
     const events = capture("c9");
     const r = await ingestSignal("c9", { source: "slack", content: "lunch?" });
     if (r.status !== 202) throw new Error("expected 202");
-    expect(r.body.triage.decision).toBe("DROP");
-    expect((events[0]!.signal as { triage: { decision: string } }).triage.decision).toBe("DROP");
+    expect(r.body.triage.decision).toBe("PENDING");
+    expect((events[0]!.signal as { triage: { decision: string } }).triage.decision).toBe("PENDING");
   });
 
   it("keeps the spec 01 validation messages", async () => {

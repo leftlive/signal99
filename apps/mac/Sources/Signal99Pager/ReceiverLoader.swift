@@ -125,13 +125,20 @@ final class ReceiverLoader {
     }
 
     static func placeholderHTML() -> String? {
-        let fm = FileManager.default
-        var candidates: [URL] = []
-        if let r = Bundle.main.resourceURL { candidates.append(r.appendingPathComponent("pager-placeholder.html")) }
-        candidates.append(URL(fileURLWithPath: fm.currentDirectoryPath + "/Resources/pager-placeholder.html"))
-        candidates.append(URL(fileURLWithPath: fm.currentDirectoryPath + "/apps/mac/Resources/pager-placeholder.html"))
-        for url in candidates {
-            if let s = try? String(contentsOf: url, encoding: .utf8) { return s }
+        let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+        let source = [
+            (cwd.appendingPathComponent("Resources"), cwd.appendingPathComponent("../../apps/web/public/assets/pager")),
+            (cwd.appendingPathComponent("apps/mac/Resources"), cwd.appendingPathComponent("apps/web/public/assets/pager")),
+        ]
+        let bundled = Bundle.main.resourceURL.map { [($0, $0.appendingPathComponent("Pager"))] } ?? []
+        for (resource, assets) in bundled + source {
+            guard let html = try? String(contentsOf: resource.appendingPathComponent("pager-placeholder.html"), encoding: .utf8),
+                  let css = try? String(contentsOf: assets.appendingPathComponent("d1.css"), encoding: .utf8),
+                  let png = try? Data(contentsOf: assets.appendingPathComponent("d1.png")) else { continue }
+            // Inline the packaged assets so the document keeps the server origin
+            // it needs for SSE and bridge authorization, even with no HTTP route.
+            return html.replacingOccurrences(of: "/* PAGER_D1_CSS */", with:
+                css.replacingOccurrences(of: "./d1.png", with: "data:image/png;base64," + png.base64EncodedString()))
         }
         return nil
     }

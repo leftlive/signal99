@@ -1,8 +1,8 @@
 /** 15-case eval */
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect } from "vitest";
 import { triage } from "../triage.js";
 
-const DIR = "Page only: prod outages, payment failures, security incidents, blocked tasks. Drop everything else.";
+const DIR = "Page only: prod outages, payment failures, security incidents, blocked tasks, and completed milestones. Drop everything else.";
 
 type Case = { label: string; content: string; decision: string; code: string | null };
 
@@ -24,11 +24,8 @@ const CASES: Case[] = [
   { label: 'NOISE marketing', content: 'Marketing newsletter biggest sale ever', decision: 'DROP', code: null },
 ];
 
-describe("15-case triage eval — local fallback", () => {
-  const savedKey = process.env["GEMINI_API_KEY"];
-  beforeEach(() => { delete process.env["GEMINI_API_KEY"]; });
-  afterEach(() => { if (savedKey !== undefined) process.env["GEMINI_API_KEY"] = savedKey; });
-
+// Optional real-Kiro evaluation. Run only with an isolated authenticated service profile.
+describe.runIf(process.env.SIGNAL99_REAL_KIRO_EVAL === "1")("15-case Kiro triage evaluation", () => {
   for (const c of CASES) {
     it(c.label, async () => {
       const r = await triage(DIR, c.content);
@@ -36,27 +33,7 @@ describe("15-case triage eval — local fallback", () => {
       if (c.decision === "PASS" && c.code !== null) {
         expect(r.urgency_code).toBe(c.code);
       }
-    });
+    }, 16_000);
   }
 
-  it("fatal alerts: zero misses (all 5 must PASS 911)", async () => {
-    const fatals = CASES.filter((c) => c.code === "911");
-    expect(fatals.length).toBe(5);
-    for (const c of fatals) {
-      const r = await triage(DIR, c.content);
-      expect(r.decision, c.label).toBe("PASS");
-      expect(r.urgency_code, c.label).toBe("911");
-    }
-  });
-
-  it("noise interception > 85% (at least 4 of 5 noise signals DROP)", async () => {
-    const noise = CASES.filter((c) => c.decision === "DROP");
-    expect(noise.length).toBe(5);
-    let dropped = 0;
-    for (const c of noise) {
-      const r = await triage(DIR, c.content);
-      if (r.decision === "DROP") dropped++;
-    }
-    expect(dropped / noise.length).toBeGreaterThan(0.85);
-  });
 });

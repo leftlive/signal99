@@ -77,6 +77,39 @@ struct PageAPI: Sendable {
         await post(url(signalId, "resolve"), signalId: signalId, body: ["resolution": "logged"], serverHasPages: serverHasPages)
     }
 
+    func soundPresence() async {
+        guard let endpoint = URL(string: "\(base)/api/pages/\(channel)/sound-presence") else { return }
+        _ = try? await sendSoundRequest(endpoint)
+    }
+
+    struct RingGrant: Sendable {
+        let play: Bool
+        let reservation: String?
+    }
+
+    func requestRing(signalId: String) async -> RingGrant {
+        guard let endpoint = url(signalId, "ring"),
+              let (data, _) = try? await sendSoundRequest(endpoint, body: ["client": "mac", "confirm": true]),
+              let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return RingGrant(play: false, reservation: nil)
+        }
+        return RingGrant(play: value["play"] as? Bool == true, reservation: value["reservation"] as? String)
+    }
+
+    func confirmRing(signalId: String, reservation: String, played: Bool) async {
+        guard let endpoint = url(signalId, "ring") else { return }
+        _ = try? await sendSoundRequest(endpoint, body: ["client": "mac", "reservation": reservation, "played": played])
+    }
+
+    private func sendSoundRequest(_ endpoint: URL, body: [String: Any] = ["client": "mac"]) async throws -> (Data, URLResponse) {
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 3
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        return try await session.data(for: request)
+    }
+
     private func post(_ url: URL?, signalId: String, body: [String: String]?, serverHasPages: Bool) async -> Response {
         guard let url else { return Response(outcome: .rejected(0), page: nil) }  // id can't form a URL
         var req = URLRequest(url: url)

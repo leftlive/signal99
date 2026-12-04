@@ -1,12 +1,9 @@
-// In-memory channel store (Day 1).
-// Zero external database by design — see .kiro/steering/architecture-guards.md
+// Channel snapshots and SSE subscribers, with a durable channel directive.
 
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import type { TriageOutcome } from "./triage.js";
 
-export const DEFAULT_DIRECTIVE =
-  "Page only: production outages, payment failures, security incidents, " +
-  "or blocked tasks waiting on a human decision. Drop everything else: " +
-  "chit-chat, marketing, routine notifications, and status updates.";
+import { DEFAULT_DIRECTIVE } from "./shift-presets.js";
 
 export const MAX_SIGNALS_PER_CHANNEL = 50;
 export const CHANNEL_IDLE_GC_MS = 6 * 60 * 60 * 1000; // 6 hours
@@ -25,6 +22,8 @@ export type SignalRecord = {
   link?: string;
   /** Optional caller-supplied idempotency key (spec 04, REQ-77). */
   dedupKey?: string;
+  demonstration?: true;
+  delivery?: "ordinary" | "explicit";
 };
 
 export type ChannelState = {
@@ -38,11 +37,32 @@ export type ChannelState = {
   lastActiveAt: number;
   /** Timestamps of simulator runs for 2-runs/min rate limit */
   simulatorRuns: number[];
-  /** Signals still being triaged, keyed by dedup key (spec 04, REQ-77). */
-  pendingByDedupKey: Map<string, Promise<SignalRecord>>;
+
 };
 
 export const channels = new Map<string, ChannelState>();
+
+type Rules = Pick<ChannelState, "directive" | "active">;
+let rulesFile: string | undefined;
+const savedRules = new Map<string, Rules>();
+export function configureRules(file?: string) {
+  rulesFile = file;
+  if (file && existsSync(file)) {
+    for (const [id, rules] of Object.entries(JSON.parse(readFileSync(file, "utf8")) as Record<string, Rules>)) savedRules.set(id, rules);
+  }
+}
+
+export function saveRules(ch: ChannelState, rules: Rules) {
+  const next = new Map(savedRules).set(ch.channelId, rules);
+  if (rulesFile) {
+    const tmp = `${rulesFile}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify(Object.fromEntries(next)), { mode: 0o600 });
+    renameSync(tmp, rulesFile);
+  }
+  savedRules.set(ch.channelId, rules);
+  Object.assign(ch, rules);
+  touchChannel(ch);
+}
 
 export function getOrCreateChannel(channelId: string): ChannelState {
   let ch = channels.get(channelId);
@@ -51,12 +71,12 @@ export function getOrCreateChannel(channelId: string): ChannelState {
       channelId,
       directive: DEFAULT_DIRECTIVE,
       active: true,
+      ...savedRules.get(channelId),
       signals: [],
       clients: new Set(),
       createdAt: Date.now(),
       lastActiveAt: Date.now(),
       simulatorRuns: [],
-      pendingByDedupKey: new Map(),
     };
     channels.set(channelId, ch);
   }
@@ -68,27 +88,30 @@ export function touchChannel(ch: ChannelState): void {
 }
 
 export function storeSignal(ch: ChannelState, signal: SignalRecord): void {
+  const index = ch.signals.findIndex(({ id }) => id === signal.id);
+  if (index >= 0) ch.signals.splice(index, 1);
   ch.signals.push(signal);
   if (ch.signals.length > MAX_SIGNALS_PER_CHANNEL) {
-    ch.signals.splice(0, ch.signals.length - MAX_SIGNALS_PER_CHANNEL);
+    const terminalIndex = ch.signals.findIndex(({ triage }) => triage.decision !== "PENDING");
+    ch.signals.splice(Math.max(terminalIndex, 0), 1);
   }
   touchChannel(ch);
 }
 
 /** Find a signal in the channel window by dedup key (spec 04, REQ-77). */
-export function findByDedupKey(ch: ChannelState, key: string): SignalRecord | undefined {
-  return ch.signals.find((s) => s.dedupKey === key);
+export function findByDedupKey(ch: ChannelState, key: string, explicit: boolean): SignalRecord | undefined {
+  return ch.signals.find((s) => s.dedupKey === key && (s.delivery ?? (s.triage.mode === "explicit" ? "explicit" : "ordinary")) === (explicit ? "explicit" : "ordinary"));
 }
 
 export async function broadcast(ch: ChannelState, event: Record<string, unknown>): Promise<void> {
-  for (const send of [...ch.clients]) {
+  await Promise.all([...ch.clients].map(async (send) => {
     try {
       await send(event);
     } catch {
       // Dead client — the SSE abort handler removes it; ignore here.
       ch.clients.delete(send);
     }
-  }
+  }));
 }
 
 /** Drop channels idle > 6h with no live clients. Runs on a timer. */
@@ -96,7 +119,7 @@ export function gcSweep(): number {
   const now = Date.now();
   let dropped = 0;
   for (const [id, ch] of channels) {
-    if (ch.clients.size === 0 && now - ch.lastActiveAt > CHANNEL_IDLE_GC_MS) {
+    if (ch.clients.size === 0 && !ch.signals.some((s) => s.triage.decision === "PENDING") && now - ch.lastActiveAt > CHANNEL_IDLE_GC_MS) {
       channels.delete(id);
       dropped++;
     }

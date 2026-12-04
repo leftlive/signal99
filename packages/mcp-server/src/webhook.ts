@@ -6,9 +6,10 @@ import { PostToWebhookFn, TriageOutcome, WebhookResponse } from './page-user.js'
  * Maps fetch/429/400/5xx/timeout errors to WebhookError with exact messages per design.
  * On 202, extracts signal_id, channel, and triage from response body.
  */
-export const postToWebhook: PostToWebhookFn = async (params) => {
-  const { url, source, content, urgencyHint, link, dedupKey } = params;
+export const postToWebhook: PostToWebhookFn = (params) => deliverWebhook(params);
 
+export async function deliverWebhook(params: Parameters<PostToWebhookFn>[0], operatorToken?: string) {
+  const { url, source, content, urgencyHint, link, dedupKey } = params;
   // Build request body
   const body: Record<string, unknown> = {
     source,
@@ -33,7 +34,11 @@ export const postToWebhook: PostToWebhookFn = async (params) => {
   try {
     const response = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(operatorToken ? { Authorization: `Bearer ${operatorToken}` } : {}),
+      },
+      ...(operatorToken ? { redirect: 'error' } : {}),
       body: JSON.stringify(body),
       signal: controller.signal,
     });

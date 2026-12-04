@@ -44,6 +44,7 @@ final class PagerController {
     nonisolated static let maxAttempts = 5
 
     let beeper = Beeper()
+    private var soundPresence: Task<Void, Never>?
     let snooze = SnoozeScheduler()
     private var lastRingCode: String?
     /// Code per signal, so SNOOZE re-rings the right pattern.
@@ -56,7 +57,9 @@ final class PagerController {
     /// Generation the current native stream was opened for.
     private var streamGeneration: UInt64?
     let monitor = LinkMonitor()
+    var onFreshPage: ((PageRecord) -> Void)?
     var onChange: (() -> Void)?
+    var onInitialChannel: ((String) -> Void)?
     /// Real ACK/LOG results for the fallback LCD (AppDelegate forwards to the loader).
     var onReport: ((ActionReport) -> Void)?
 
@@ -81,6 +84,14 @@ final class PagerController {
         client.onClosed = { [weak self] in Task { @MainActor in if self?.streamGeneration == gen { self?.monitor.closed() } } }
         client.onActivity = { [weak self] in Task { @MainActor in if self?.streamGeneration == gen { self?.monitor.activity() } } }
         client.onEvent = { [weak self] ev in Task { @MainActor in self?.receive(ev, generation: gen) } }
+        soundPresence?.cancel()
+        let api = PageAPI(base: cfg.serverBase, channel: channel)
+        soundPresence = Task {
+            while !Task.isCancelled {
+                await api.soundPresence()
+                try? await Task.sleep(for: .seconds(5))
+            }
+        }
         sse = client
         client.start()
         Log.line("sse connect \(url.path) gen=\(gen)")
@@ -93,11 +104,29 @@ final class PagerController {
         if let fresh = store.apply(event) {
             remember(signalId: fresh.signalId, code: fresh.code)
             lastRingCode = fresh.code
-            beeper.ring(code: fresh.code, owner: .signal(fresh.signalId))  // rings even if the receiver JS is hung
+            let cfg = config()
+            Task { [weak self] in
+                let api = PageAPI(base: cfg.serverBase, channel: cfg.channel)
+                for attempt in 0..<2 {
+                    guard let self, self.streamGeneration == generation, self.isRinging(fresh.signalId) else { return }
+                    let grant = await api.requestRing(signalId: fresh.signalId)
+                    guard grant.play else { return }
+                    let current = self.streamGeneration == generation && self.isRinging(fresh.signalId)
+                    let played = current && self.beeper.ring(code: fresh.code, owner: .signal(fresh.signalId), fallback: grant.reservation == nil)
+                    guard let reservation = grant.reservation else { return }
+                    await api.confirmRing(signalId: fresh.signalId, reservation: reservation, played: played)
+                    if played || !current || attempt == 1 { return }
+                    try? await Task.sleep(for: .seconds(1))
+                }
+            }
+            onFreshPage?(fresh)
             Log.line("page id=\(fresh.signalId) code=\(fresh.code)")
         }
         settleNonRinging()
-        if case .initial = event { resendUnsynced() }
+        if case .initial = event {
+            resendUnsynced()
+            onInitialChannel?(config().channel)
+        }
         onChange?()
     }
 

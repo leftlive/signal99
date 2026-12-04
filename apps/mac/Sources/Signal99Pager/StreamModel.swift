@@ -37,6 +37,8 @@ struct PageRecord: Equatable, Sendable {
     /// (unreachable server, or a spec 04 server without page routes). See PageStore.
     var synced: Bool = true
 
+    var demonstration: Bool = false
+
     var isPending: Bool { state != .resolved }
 }
 
@@ -94,7 +96,7 @@ enum StreamEvent: Equatable, Sendable {
         let state = PageState(rawValue: (j["state"] as? String) ?? "") ?? .ringing
         return PageRecord(signalId: id, code: code, text: (j["text"] as? String) ?? "", link: j["link"] as? String,
                           receivedAt: ISO.date(j["receivedAt"] as? String) ?? Date(), state: state,
-                          resolution: j["resolution"] as? String)
+                          resolution: j["resolution"] as? String, demonstration: j["demonstration"] as? Bool == true)
     }
 
     static func liveness(_ any: Any?) -> ServerLiveness? {

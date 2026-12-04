@@ -1,5 +1,11 @@
 # Spec 01 — Triage Engine: Tasks
 
+> **Status (2026-12): superseded in part.** Gemini triage and the local keyword fallback described here were removed in `4bd3abc` ("feat: route inbound triage through the restricted Kiro Agent"). Inbound triage now runs on the one client bound to the instance (Kiro by default, or Claude Code / Codex CLI), with no tools and no third-party API key. See `.kiro/steering/architecture-guards.md` and `.kiro/specs/08-release-hardening/`.
+>
+> Superseded here: the LLM provider task, the local keyword fallback task and the fallback-mode surfacing task stay ticked as a record of Day 2-3. That code no longer exists.
+
+> Historical sprint record. Current inbound triage uses the restricted Kiro Agent and persistent queue described in the repository README.
+
 > Traceability: every task cites the requirement(s) it satisfies.
 > Day 1 checks only the skeleton items; the rest land Day 2–3.
 

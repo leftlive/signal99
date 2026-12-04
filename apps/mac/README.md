@@ -1,28 +1,40 @@
 # SIGNAL-99 Mac Pager (Spec 06)
 
-Menu-bar pager. Thin AppKit shell: the LCD, lamp and three keys are drawn only by a
+Menu-bar pager. Thin AppKit shell: the LCD, lamps and five keys are drawn only by a
 WKWebView (never natively). Native owns the panel, menu extra, audio, SSE liveness,
 settings and the login item. Requires macOS 14, Swift 6.
+
+The transparent D1 receiver uses a 340 × 230 point window and the same 1200 × 812
+shell and hit regions as Web and Crew. The bundled page uses the live event stream
+when the HTML route is unavailable. When the server is unreachable it shows link
+loss and continues probing. Both fallback cases use the CSS and PNG embedded
+from the signed app's resources, so the shell loads without HTTP.
 
 ## Build and run
 
 ```sh
+npm ci                        # run at repo root with Node 24
 cd apps/mac
 swift build -c release        # compile check
-swift test                    # unit tests
+swift test                    # native unit tests
 ./build-app.sh                # -> dist/Signal99Pager.app (ad-hoc signed)
 open dist/Signal99Pager.app   # or run dist/Signal99Pager.app/Contents/MacOS/Signal99Pager to see logs on stderr
 ```
 
 No Dock icon (`LSUIElement`). Look for `S99` in the menu bar. Logs hold ids and decisions only.
 
-## First launch
+## First launch (no notarization)
 
-The local build is ad-hoc signed. Build it from source on macOS 14 or later. Launch at login uses `SMAppService.mainApp`.
+This machine has only an Apple Development certificate, so the app is ad-hoc signed.
+Gatekeeper may refuse a copy that came from elsewhere: **right-click the .app, then Open**,
+or build from source as above. Notarization and Developer ID are out of scope.
+Launch at login uses `SMAppService.mainApp` and only works reliably from a copy in
+`/Applications`; from `dist/` the checkbox stays off if macOS refuses.
 
 ## Servers: mock on 8788, real on 8787
 
-- Default server is `http://127.0.0.1:8787` (the SIGNAL-99 server).
+- Default server is `http://127.0.0.1:8787` (the real SIGNAL-99 server). On the dev
+  machine 8787 may already be another process.
 - `node mock-sse-server.mjs` serves `/api/stream/:ch` on **8788** (init, one PASS after 1.5 s,
   heartbeats). Env: `PORT`, `HEARTBEAT_MS`, `AUTO_PAGE=0`. Extra page:
   `curl -X POST 127.0.0.1:8788/api/page -d '{"code":"911","text":"PROD DOWN","link":"http://127.0.0.1:8788/evidence/demo/d1/"}'`
@@ -73,7 +85,7 @@ is checked again right before each POST. The native SSE stream and every POST re
 carry their generation too, and anything stale is dropped. Unknown types are ignored.
 `ring` was removed: native is the only sound owner and rings from its own SSE for new signals
 only (never on `init`). This deviates from Spec 06 REQ-117, which still lists `ring`.
-Native injects `window.__signal99Native = {type:"nativeReady", serverBase, channelId, generation}`.
+Native injects `window.__signal99Native = {type:"nativeReady", serverBase, channelId}`.
 
 ACK/LOG results (item #23 review):
 
@@ -123,22 +135,37 @@ local-only marks are never in that queue.
 
 ```
 level=.statusBar rawValue=25 collectionBehavior=[.canJoinAllSpaces, .fullScreenAuxiliary]
-styleMask=[.borderless, .nonactivatingPanel] isFloatingPanel=true hidesOnDeactivate=false size=320x220
-CGWindowList: owner=S99 Pager layer=25 bounds 320x220
+styleMask=[.borderless, .nonactivatingPanel] isFloatingPanel=true hidesOnDeactivate=false size=340x230
+CGWindowList: owner=S99 Pager layer=25 bounds 340x230
 ```
 Check any time: `swift scripts/dump-windows.swift` while the app runs.
 
 ## Open Console
 
-Fixed 1280x720 content (16:9), loading `{server}/?channel={channel}&console=1`. 1280x720 is exactly
+Fixed 1280x720 content (16:9), loading `{server}/?channel={channel}`. 1280x720 is exactly
 2x the 640x360 integer-scale grid the web instrument is authored on, so native never scales,
 letterboxes or reflows. Not resizable, not always-on-top. The app stays `.accessory`.
 
 ## Settings
 
-Exactly three values: server URL, channel ID (`UserDefaults`), launch at login
-(`SMAppService.mainApp` status). The two text values are edited in a small alert from the
-Settings submenu. Applying reconnects SSE and reloads both webviews.
+The S99 menu has a Settings submenu for server URL, channel ID, launch at login, and
+**Show Dan on desktop**. Changing the server or channel reconnects SSE and reloads the
+Receiver and Console. Launch at login reports `SMAppService.mainApp` status.
+
+Dan appears as a transparent floating panel. Drag the sprite to move it or click it to
+bring forward the existing Receiver. The checkbox applies immediately and persists in
+`UserDefaults` under `signal99.showDan`, which defaults to off. Dan plays the shared
+160 × 160 sprite sequence for new pages from the native Receiver stream and shows its
+link state. The app loads the animation and images from the bundle when Dan is shown.
+Dan itself is silent.
+
+To package a separate candidate without sharing the installed pager's preferences, use
+a new output path and bundle identifier.
+
+```sh
+SIGNAL99_BUNDLE_ID=live.left.signal99.pager.dancandidate \
+  SIGNAL99_APP_OUTPUT="$PWD/dist/Signal99Pager-Dan.app" ./build-app.sh
+```
 
 ## Alarm behaviour
 
@@ -147,6 +174,17 @@ older than 45 s (server clock). One 404 beep on entering either, re-armed after 
 OP NONE never beeps. Before the first successful connect, the alarm waits 40 s so launching
 without a server does not beep immediately.
 
-## Local smoke test
+## Freeze fallback
 
-Launch the [V4 sample server](../../docs/v4-demo.md) and select its loopback URL and demo channel in Settings. Choose **S99 → Open Console** to open the 1280×720 console. Send a sample from the browser, then acknowledge it from the floating Mac receiver and verify that the console shows **ACKED · PENDING**. The local build is ad-hoc signed.
+Target 2026-11-30 evening. If this app is late or fails on the demo machine, the submission
+is the web console with Document PiP; this app is extra.
+
+## Known blockers / limits
+
+- `/pager` now exists on `feat/pager-mac-integration` (item #23, docs/pager-integration). The trust,
+  readiness, config, recovery and state rules above were added after that run and have not been
+  built or run (static review only).
+- No spec 05 server was run locally, so `init.pages`, `page` events, `liveness` and the
+  server ACK/resolve path are covered by parser unit tests only.
+- Audio is verified as `AVAudioPlayer.play() == true` plus waveform unit tests, not by ear.
+- Launch-at-login toggle was not exercised (would register a login item on this machine).

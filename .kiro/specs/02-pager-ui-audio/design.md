@@ -1,5 +1,9 @@
 # Spec 02 — Pager UI & Audio: Design
 
+> **Status (2026-12): superseded in part.** Gemini triage and the local keyword fallback described here were removed in `4bd3abc` ("feat: route inbound triage through the restricted Kiro Agent"). Inbound triage now runs on the one client bound to the instance (Kiro by default, or Claude Code / Codex CLI), with no tools and no third-party API key. See `.kiro/steering/architecture-guards.md` and `.kiro/specs/08-release-hardening/`.
+>
+> Superseded here: the `[LLM|LOCAL FALLBACK]` header badge in the page map and the "No keyword match" example reason. The pager shell is now the D1 shell; see `.kiro/steering/design-system.md`.
+
 ## Page map
 
 One app, two surfaces, no router. Channel from `?channel=` → localStorage

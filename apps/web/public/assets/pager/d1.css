@@ -1,0 +1,135 @@
+/* D1's painted shell and hit regions use its native 1200 × 812 coordinates.
+   The same stylesheet is inlined by the bundled macOS receiver. */
+.rx-document {
+  margin: 0;
+  overflow: hidden;
+  background: transparent;
+}
+
+.rx-fit {
+  width: min(100%, 340px);
+  container-type: inline-size;
+}
+
+.rx-document .rx-fit {
+  width: min(100vw, 340px, calc(100dvh * 1200 / 812));
+}
+
+.rx-d1 {
+  position: relative;
+  box-sizing: border-box;
+  width: 100%;
+  aspect-ratio: 1200 / 812;
+  background: url("./d1.png") center / 100% 100% no-repeat;
+  color: #e6e8ec;
+  font-family: ui-monospace, "Menlo", monospace;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.rx-d1 * { box-sizing: border-box; }
+.rx-d1 [hidden] { display: none; }
+
+.rx-lamp {
+  position: absolute;
+  top: 12.2%;
+  width: 1.55%;
+  height: 2.3%;
+  border-radius: 28%;
+  background: #13181a;
+  pointer-events: none;
+}
+.rx-lamp[data-lamp="link"] { left: 60.9%; }
+.rx-lamp[data-lamp="op"] { left: 64.7%; }
+.rx-lamp.ok { background: #94cb40; }
+.rx-lamp.warn { background: #f5b644; }
+.rx-lamp.bad, .rx-lamp.red { background: #ff5252; }
+
+.rx-lcd {
+  position: absolute;
+  inset: 24.1% auto auto 19.4%;
+  width: 69.1%;
+  height: 38.9%;
+  display: flex;
+  flex-direction: column;
+  padding: 1.5cqw 2cqw;
+  border-radius: 1cqw;
+  color: #d6efb4;
+  font-size: 3.15cqw;
+  line-height: 1.15;
+  font-weight: 700;
+}
+.rx-lcd.lit {
+  background: rgba(167, 217, 99, .78);
+  color: #101b0a;
+}
+.rx-lcd.amber {
+  background: rgba(255, 192, 89, .88);
+  color: #281607;
+}
+.rx[data-sandbox="true"] .rx-lcd[data-code="911"].ringing {
+  background: #ff9f93;
+  color: #320b0a;
+  box-shadow: inset 0 0 0 2px #d26056;
+}
+
+.rx-lcd-text {
+  flex: 1;
+  display: grid;
+  align-content: center;
+  overflow-wrap: anywhere;
+  font-size: 4.05cqw;
+  line-height: 1.1;
+}
+.rx-top, .rx-lcd-foot, .rx-lcd-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1cqw;
+}
+.rx-lcd-foot > :last-child { overflow-wrap: anywhere; text-align: right; }
+.rx-lcd-foot { min-width: 0; }
+
+.rx-btn {
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  font: inherit;
+  text-decoration: none;
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.rx-btn:focus-visible, .rx-lcd:focus-visible {
+  outline: 2px solid #fcf4a6;
+  outline-offset: -1px;
+}
+.rx-btn:disabled { cursor: default; }
+.rx-btn.ev { text-decoration: underline; text-underline-offset: .22em; }
+.rx-btn.ev.off { text-decoration: none; cursor: default; }
+.rx-btn.key, .rx-btn.sm {
+  position: absolute;
+  border-radius: 1.25cqw;
+  font-size: 3cqw;
+  font-weight: 700;
+  line-height: 1;
+  text-shadow: 0 1px 1px #000;
+}
+.rx-btn.key {
+  top: 79.4%;
+  width: 18.2%;
+  height: 11%;
+  letter-spacing: .04em;
+}
+.rx-btn[data-key="ack"] { left: 23%; }
+.rx-btn[data-key="snooze"] { left: 44.9%; }
+.rx-btn[data-key="log"] { left: 66.8%; }
+.rx-btn.sm { width: 4.3%; height: 7.1%; }
+.rx-btn[data-key="prev"] { left: 15.2%; top: 81.8%; }
+.rx-btn[data-key="next"] { left: 88.1%; top: 81.9%; }
+.rx-btn:is(.key, .sm):disabled { color: #969da4; }
+.rx-btn:is(.key, .sm):hover:not(:disabled) { background: #fff2; }
+.rx-btn:is(.key, .sm):active:not(:disabled) { background: #0005; }

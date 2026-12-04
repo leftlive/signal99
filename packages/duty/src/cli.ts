@@ -5,6 +5,7 @@
 // Exit codes: 0 ok · 1 check failed · 2 usage/contract error · 3 refused ·
 // 4 contract or ledger seal broken. Output is one JSON object on stdout.
 
+import { fileURLToPath } from "node:url";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { lstatSync, realpathSync, renameSync, unlinkSync } from "node:fs";
@@ -693,5 +694,7 @@ export function run(argv: string[], repoRoot = process.cwd()): number {
   }
 }
 
-const isMain = process.argv[1] && /cli\.(js|ts)$/.test(process.argv[1]);
+// npm runs the binary through a symlink whose filename is the public command.
+const entrypoint = process.argv[1];
+const isMain = entrypoint && existsSync(entrypoint) && realpathSync(entrypoint) === fileURLToPath(import.meta.url);
 if (isMain) process.exitCode = run(process.argv.slice(2));

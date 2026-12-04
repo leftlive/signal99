@@ -16,7 +16,21 @@ Space and over fullscreen at level 25. Two ways to fill that panel:
    source. WKWebView will not autoplay, so native still has to own the
    beeper.
 
-The native shell uses the shared receiver and a bundled placeholder for offline use. The local prototype confirmed that the panel could follow Spaces and remain visible at level 25.
+Chosen: (2). The spike's flags and SSE client are reused. Its
+`PagerView.swift` LCD is deleted. Until AGY/CODEX ship `/pager`, a
+bundled placeholder speaks the same JS bridge so Kiro can finish the
+shell without waiting on pixel art.
+
+This spec does **not** rebase onto `feat/spec05-trust-resume` or
+`ian/frontend-design`. It reads spec 05 from GitHub `main` `7682871`
+and the live `GET /api/stream/:ch` contract. Implementation against a
+spec 04-only local server uses the spike mock as a stand-in.
+
+## Provenance (spike, 2026-11-28)
+
+Spike worktree `mac-pager-spike`, under `apps/mac`.
+Owner confirmed: ring audible; window follows Spaces; fullscreen probe
+passed at level 25.
 
 Exact flags, copied from `Sources/Signal99Pager/PagerPanel.swift` and
 required by REQ-111:
@@ -152,7 +166,8 @@ page stays `snoozed` on its own state machine.
   main-frame response of the same navigation attempt, and that navigation's `didFinish`.
 - Native reports real ACK/LOG results to the trusted fallback LCD through
   `window.__signal99Result`, and sends its local marks through `window.__signal99Sync`
-  when that document is ready. Details are in `apps/mac/README.md`.
+  when that document is ready. Details are in `apps/mac/README.md` and
+  `docs/pager-integration/README.md`.
 
 ## JS bridge contract
 

@@ -70,7 +70,7 @@ describe('page-user handler', () => {
         urgency_code: '911',
         pager_text: 'STRIPE PAYMENT 504 TIMEOUT - PROD',
         reason: 'Local rule: 911.',
-        mode: 'local-fallback',
+        mode: 'kiro',
       };
 
       const mockPostToWebhook = vi.fn().mockResolvedValueOnce({
@@ -95,7 +95,7 @@ describe('page-user handler', () => {
       expect(data.urgency_code).toBe('911');
       expect(data.pager_text).toBe('STRIPE PAYMENT 504 TIMEOUT - PROD');
       expect(data.reason).toBe('Local rule: 911.');
-      expect(data.mode).toBe('local-fallback');
+      expect(data.mode).toBe('kiro');
       expect(data.signal_id).toBe('sig_abc123');
       expect(data.channel).toBe('test');
       expect(data.hint).toBe('911');
@@ -108,7 +108,7 @@ describe('page-user handler', () => {
         urgency_code: '911',
         pager_text: 'STRIPE PAYMENT 504 TIMEOUT - PROD',
         reason: 'Local rule: 911.',
-        mode: 'local-fallback',
+        mode: 'kiro',
       };
 
       const mockPostToWebhook = vi.fn().mockResolvedValueOnce({
@@ -141,7 +141,7 @@ describe('page-user handler', () => {
         urgency_code: '911',
         pager_text: 'STRIPE PAYMENT 504 TIMEOUT - PROD',
         reason: 'Local rule: 911.',
-        mode: 'local-fallback',
+        mode: 'kiro',
       };
 
       const mockPostToWebhook = vi.fn().mockResolvedValueOnce({
@@ -173,7 +173,7 @@ describe('page-user handler', () => {
         urgency_code: '001',
         pager_text: '',
         reason: 'Chit-chat, non-urgent',
-        mode: 'llm',
+        mode: 'kiro',
       };
 
       const mockPostToWebhook = vi.fn().mockResolvedValueOnce({
@@ -305,7 +305,7 @@ describe('page-user handler', () => {
         urgency_code: '911',
         pager_text: 'TEST',
         reason: 'Test',
-        mode: 'local-fallback',
+        mode: 'kiro',
       };
 
       const mockPostToWebhook = vi.fn().mockResolvedValueOnce({
@@ -335,7 +335,7 @@ describe('page-user handler', () => {
         urgency_code: '911',
         pager_text: 'TEST',
         reason: 'Test',
-        mode: 'local-fallback',
+        mode: 'kiro',
       };
 
       const mockPostToWebhook = vi.fn().mockResolvedValueOnce({
@@ -376,7 +376,7 @@ describe('page-user handler', () => {
           urgency_code: code,
           pager_text: `TEST ${code}`,
           reason: 'Test',
-          mode: 'local-fallback',
+          mode: 'kiro',
         };
 
         const mockPostToWebhook = vi.fn().mockResolvedValueOnce({

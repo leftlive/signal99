@@ -30,9 +30,17 @@ triage → sanitizer → SSE. The CLI never posts to the server.
 
 The first version gave both agents a shell limited by prefix patterns
 (`node packages/duty/dist/cli.js check *`, `echo *`). The review asked for
-tighter command permissions. Benign fixture runs on Kiro CLI 3.6.2 showed that argument-prefix
-restrictions did not reliably constrain shell output destinations. The final
-authorization results appear in `SPEC04-VERIFICATION.md` under AC-10.
+tighter command permissions. Benign fixture runs on Kiro CLI 3.6.2
+(SPEC04-VERIFICATION.md, AC-10 round 1) showed:
+
+- Kiro matches the command *after removing redirections*. So
+  `node …/cli.js check --duty X > .signal99/duties/X/ledger.jsonl` matched the
+  check allow and ran. It truncated a ledger (the HMAC chain detected this).
+- Explicit deny patterns such as `*>*` do block redirections. But a
+  denylist over shell syntax is fragile: a missed construct would grant
+  writes again.
+- Kiro's v3 shell wrapper needs `echo "Exit Code: $?"` to be allowed.
+  A broad `echo *` would also allow `echo x > file`.
 
 So the final design removes `shell` from both agents (`"capability":
 "shell", "effect": "deny"`). It exposes the CLI as typed MCP tools. Arguments

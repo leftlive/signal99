@@ -13,6 +13,7 @@
 // servers there).
 
 import { spawnSync } from "node:child_process";
+import { existsSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DUTY_ID_RE, NEED_RE } from "./contract.js";
@@ -204,7 +205,9 @@ async function serve(role: "worker" | "operator"): Promise<void> {
   console.error(`signal99-duty-mcp started (role ${role})`);
 }
 
-const isMain = process.argv[1] && /mcp\.(js|ts)$/.test(process.argv[1]);
+// npm runs the binary through a symlink whose filename is the public command.
+const entrypoint = process.argv[1];
+const isMain = entrypoint && existsSync(entrypoint) && realpathSync(entrypoint) === fileURLToPath(import.meta.url);
 if (isMain) {
   const i = process.argv.indexOf("--role");
   const role = process.argv[i + 1];

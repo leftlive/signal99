@@ -4,17 +4,20 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
-import { channels, getOrCreateChannel } from "../store.js";
+import { channels, getOrCreateChannel, storeSignal } from "../store.js";
+import { shiftPresets } from "../shift-presets.js";
 import { ingestSignal } from "../signal-ingest.js";
 import { mountPageRoutes } from "../page-routes.js";
 import {
   _setClock,
   configurePersistence,
+  getPage,
   listPages,
   liveness,
   pendingCount,
   resetPages,
   resolveByEvidence,
+  resolvePage,
   MAX_RESOLVED,
 } from "../pages.js";
 
@@ -32,7 +35,7 @@ const post = (path: string, body?: unknown, auth?: string) =>
 const op = `Bearer ${OP_TOKEN}`;
 
 async function page(chId: string, content = "Stripe webhook 504 timeout on prod", extra: Record<string, unknown> = {}) {
-  const r = await ingestSignal(chId, { source: "t", content, ...extra });
+  const r = await ingestSignal(chId, { source: "t", content, urgency_hint: content === "Stripe webhook 504 timeout on prod" ? "911" : content === "Kiro blocked waiting approval" ? "404" : "200", ...extra }, "operator");
   if (r.status !== 202) throw new Error("ingest failed");
   return r.body.id;
 }
@@ -40,6 +43,7 @@ async function page(chId: string, content = "Stripe webhook 504 timeout on prod"
 let t = Date.parse("2026-11-28T10:00:00Z");
 beforeEach(() => {
   channels.clear();
+  for (const channel of ["a", "b"]) getOrCreateChannel(channel).directive = shiftPresets[1].directive;
   resetPages();
   t = Date.parse("2026-11-28T10:00:00Z");
   _setClock(() => new Date(t));
@@ -51,8 +55,8 @@ describe("page lifecycle (REQ-90/91)", () => {
   it("PASS creates a ringing page; DROP and dedup duplicates do not", async () => {
     const id = await page("a");
     await ingestSignal("a", { source: "t", content: "lunch?" });
-    await ingestSignal("a", { source: "t", content: "build green", dedup_key: "k" });
-    await ingestSignal("a", { source: "t", content: "build green", dedup_key: "k" });
+    await page("a", "build green", { dedup_key: "k" });
+    await page("a", "build green", { dedup_key: "k" });
     const ps = listPages("a");
     expect(ps.map((p) => p.state)).toEqual(["ringing", "ringing"]);
     expect(ps.find((p) => p.signalId === id)!.code).toBe("911");
@@ -71,6 +75,46 @@ describe("page lifecycle (REQ-90/91)", () => {
     expect(again.page.resolution).toBe("done"); // first resolution wins
     expect(pendingCount("a")).toBe(0);
     expect((await J(post(`/api/pages/a/${id}/ack`))).page.state).toBe("resolved"); // ACK never reopens
+  });
+
+  it("respects persisted mute and grants a new page one ring across receivers", async () => {
+    const id = await page("a");
+    const ring = `/api/pages/a/${id}/ring`;
+    await post("/api/pages/a/sound", { muted: true });
+    expect(await J(post(ring, { client: "web" }))).toEqual({ play: false });
+    await post("/api/pages/a/sound", { muted: false });
+    expect(await J(post(ring, { client: "web" }))).toEqual({ play: true });
+    expect(await J(post(ring, { client: "web" }))).toEqual({ play: false });
+    expect(getPage("a", id)?.rangAt).toBeTruthy();
+  });
+
+  it("allows a failed playback to release a reservation without recording a ring", async () => {
+    const id = await page("a");
+    const ring = `/api/pages/a/${id}/ring`;
+    const first = await J(post(ring, { client: "web", confirm: true }));
+    expect(first.reservation).toEqual(expect.any(String));
+    expect(getPage("a", id)?.rangAt).toBeUndefined();
+    expect(await J(post(ring, { client: "web", confirm: true }))).toEqual({ play: false });
+    expect(await J(post(ring, { client: "web", reservation: first.reservation, played: false }))).toEqual({ confirmed: true });
+    const second = await J(post(ring, { client: "web", confirm: true }));
+    expect(second.reservation).not.toBe(first.reservation);
+    expect(await J(post(ring, { client: "web", reservation: second.reservation, played: true }))).toEqual({ confirmed: true });
+    expect(getPage("a", id)?.rangAt).toBeTruthy();
+    expect(await J(post(ring, { client: "web", confirm: true }))).toEqual({ play: false });
+  });
+
+  it("keeps an ACKed page pending when its LOG fails to persist", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "s99-log-"));
+    configurePersistence(join(dir, "pages.json"));
+    const id = await page("a", "handoff", { dedup_key: "handoff" });
+    await post(`/api/pages/a/${id}/ack`);
+    rmSync(dir, { recursive: true });
+    expect(() => resolvePage("a", id, "logged")).toThrow();
+    expect(getPage("a", id)).toMatchObject({ state: "acked" });
+    expect(getPage("a", id)?.resolvedAt).toBeUndefined();
+    expect(pendingCount("a")).toBe(1);
+    configurePersistence(undefined);
+    expect(resolvePage("a", id, "logged")).toMatchObject({ ok: true, changed: true });
   });
 
   it("404 for unknown or other-channel page, 400 for bad resolution or ids", async () => {
@@ -98,7 +142,10 @@ describe("page lifecycle (REQ-90/91)", () => {
 
   it("pending pages are never evicted by the signal window; resolved ones are capped", async () => {
     const first = await page("a");
-    for (let i = 0; i < 60; i++) await ingestSignal("a", { source: "t", content: "lunch?" });
+    for (let i = 0; i < 60; i++) storeSignal(getOrCreateChannel("a"), {
+      id: "noise" + i, channelId: "a", content: "synthetic noise", source: "test", sender: null, receivedAt: new Date().toISOString(),
+      triage: { decision: "DROP", urgency_code: "001", reason: "test fixture", pager_text: "", mode: "kiro" },
+    });
     expect(getOrCreateChannel("a").signals.find((s) => s.id === first)).toBeUndefined();
     expect(listPages("a").find((p) => p.signalId === first)?.state).toBe("ringing");
     for (let i = 0; i < MAX_RESOLVED + 10; i++) {
@@ -121,6 +168,13 @@ describe("restore and persistence (REQ-92/93)", () => {
     expect(j.pages.map((p: { signalId: string }) => p.signalId)).toEqual([b, a]);
     expect(j.liveness.pending).toBe(2);
     expect((await J(app.request(`/api/pages/a?id=${a}`))).page.state).toBe("acked");
+  });
+
+  it("lists the latest arrival first even when two pages share the same timestamp", async () => {
+    const first = await page("a", "Stripe webhook 504 timeout on prod");
+    const second = await page("a", "Kiro blocked waiting approval");
+    const third = await page("a", "PR #42 tests green");
+    expect(listPages("a").map((p) => p.signalId)).toEqual([third, second, first]);
   });
 
   it("state file survives a restart", async () => {

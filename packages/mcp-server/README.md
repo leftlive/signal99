@@ -4,16 +4,16 @@ An MCP server bridge that lets Kiro agents page you through SIGNAL-99. Any HTTP 
 
 ## What it does
 
-The `page_user` tool sends a summary to your SIGNAL-99 server for triage. The server decides whether it's urgent enough to wake you (911 / 404 / 200 / 001) or silent (DROP). Triage returns immediately in the tool result, and the pager decision appears on your console + hardware unit a moment later via SSE.
+The `page_user` tool sends a summary to your SIGNAL-99 server for triage. Kiro applies the channel directive and decides whether to send a page (911 / 404 / 200 / 001) or drop an event. The ordinary tool result acknowledges intake and returns a signal ID. The console follows the subsequent decision via SSE and the receiver shows delivered pages.
 
 **Transport:** stdio (Kiro IDE workspace integration).
 
 **Tool:** `page_user`
 - `summary` (string, required) — event summary (plain language, one or two sentences).
-- `urgency_hint` (string, optional) — advisory hint; one of `911`, `404`, `200`, `001`. The triage engine decides; the hint is stored and echoed but never overrides.
+- `urgency_hint` (string, optional) — advisory hint; one of `911`, `404`, `200`, `001`. Ordinary intake stores and echoes the hint. An authenticated local operator uses the hint as the explicit telegram code.
 - `source` (string, optional) — where the page comes from, e.g. `ci-build`, `backup-job`. Defaults to `mcp`.
 
-Returns the triage decision (`PASS` or `DROP`), urgency code, sanitized pager text (40 chars max), and reasoning.
+Ordinary intake returns `PENDING` before analysis. An authenticated local operator delivering a specific telegram receives `PASS` with its code and text. A complete telegram is at most 40 characters.
 
 ## Setup
 
@@ -69,7 +69,7 @@ Add to your agent prompt:
 
 ### Direct HTTP call (any client)
 
-Page via curl:
+Submit a webhook event via curl:
 
 ```bash
 curl -X POST http://localhost:8787/api/signal/demo \
@@ -81,42 +81,31 @@ curl -X POST http://localhost:8787/api/signal/demo \
   }'
 ```
 
-Response (202):
+Receipt (202):
+
 ```json
 {
   "id": "sig_...",
   "channelId": "demo",
   "queued": true,
   "triage": {
-    "decision": "PASS",
-    "urgency_code": "911",
-    "pager_text": "STRIPE PAYMENT 504 TIMEOUT - PROD",
-    "reason": "Local rule: 911.",
-    "mode": "local-fallback"
+    "decision": "PENDING",
+    "urgency_code": "",
+    "pager_text": "",
+    "reason": "Received · waiting for Kiro",
+    "mode": "pending"
   }
 }
 ```
 
-If triage drops the message:
-```json
-{
-  "id": "sig_...",
-  "channelId": "demo",
-  "queued": true,
-  "triage": {
-    "decision": "DROP",
-    "urgency_code": "001",
-    "pager_text": "",
-    "reason": "Not urgent; directive says drop chit-chat.",
-    "mode": "local-fallback"
-  }
-}
-```
+The console and `GET /api/signals/demo/<id>` report the eventual `PASS` or
+`DROP` and page state. If Kiro is unavailable, the pending decision includes
+the failure and retry state.
 
 ## Optional fields (spec 04)
 
 `page_user` and `POST /api/signal/:channelId` accept two optional fields.
-A call without them behaves exactly as before.
+Both fields are optional for new and existing callers.
 
 | Field | Format | Effect |
 |---|---|---|

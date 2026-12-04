@@ -1,97 +1,57 @@
 import motion from "../../public/assets/v3/motion.json";
+import { createDanPlayer, type DanAction, type DanResult, type DanStage } from "./danPlayer";
+import { preloadDanSprites } from "./danSprites";
 
+export { createDanPlayer, idleStage, type DanAction, type DanFrame, type DanResult, type DanStage } from "./danPlayer";
+export type { DanCall } from "./danPlayer";
 export const asset = (name: string) => `/assets/v3/${name}`;
-export type DanAction = keyof typeof motion.animations;
-export type DanFrame = { file: string; index: number; action: DanAction | "idle" };
-export const idleFrame: DanFrame = { file: motion.sharedIdle, index: 0, action: "idle" };
-export const actions = Object.keys(motion.animations) as DanAction[];
+export const actions = (Object.keys(motion.animations) as DanAction[]).filter((action) => action !== "sleep");
+const resultLabel: Record<DanResult, string> = {
+  drop: "Discarded", held: "Queued", continue: "Reply to worker", retry: "Retry reply",
+  blocked404: "Needs your decision", page200: "Page sent", emergency911: "Emergency page",
+};
 
-export function startDan(draw: (frame: DanFrame) => void) {
-  const preload = [motion.board.asset, ...actions.map((action) => motion.animations[action].asset)].map((file) => {
-    const image = new Image();
-    image.src = asset(file);
-    return image;
-  });
-  const queue: DanAction[] = [];
-  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
-  let timer: ReturnType<typeof setTimeout>;
-  let active: DanAction | undefined;
-  let fault: "lost" | "stale" | undefined;
-  let lastStart = -Infinity;
-  let idleAction: DanAction = "coffee";
-
-  function next() {
-    clearTimeout(timer);
-    if (fault) return play(fault);
-    if (queue.length) {
-      timer = setTimeout(() => {
-        lastStart = performance.now();
-        play(queue.shift()!);
-      }, Math.max(0, motion.playback.minimumNonUrgentStartGapMs - (performance.now() - lastStart)));
-      return;
-    }
-    draw(idleFrame);
-    if (!document.hidden && !reduced.matches) {
-      timer = setTimeout(() => {
-        play(idleAction);
-        idleAction = idleAction === "coffee" ? "wiggle" : "coffee";
-      }, 4800);
-    }
+export function stageCaption({ call, phase, frame }: DanStage): string {
+  if (phase === "fault") return frame.action === "lost" ? "LINK LOST" : "OP STALE";
+  if (phase === "preview") return "SCRIPTED POSE PREVIEW";
+  if (!call) return "";
+  if (call.source === "live") {
+    const label = phase === "result" ? resultLabel[frame.action as DanResult] : "Replaying a completed decision";
+    return `${label} · ${call.label}`;
   }
+  const label = phase === "answering" ? "Answering"
+    : phase === "waiting" ? "Awaiting decision"
+    : resultLabel[frame.action as DanResult];
+  return `Script · ${label} · ${call.label}`;
+}
 
-  function play(action: DanAction, preview = false) {
-    clearTimeout(timer);
-    const spec = motion.animations[action];
-    const hold = "holdKeyFrameWhileActive" in spec && action === fault && !preview;
-    active = action;
-    let index = reduced.matches ? spec.keyFrame : 0;
-    function frame() {
-      draw({ file: spec.asset, index, action });
-      if (hold && index === spec.keyFrame) return;
-      const duration = reduced.matches ? 650 : spec.frameDurationMs[index];
-      index++;
-      timer = setTimeout(() => {
-        if (reduced.matches || index >= spec.frameDurationMs.length) {
-          active = undefined;
-          next();
-        } else frame();
-      }, duration);
-    }
-    frame();
-  }
-
-  function visibility() {
-    if (!active) next();
-    else if (document.hidden && (active === "coffee" || active === "wiggle")) {
-      active = undefined;
-      next();
-    }
-  }
-
-  document.addEventListener("visibilitychange", visibility);
-  next();
+export function startDan(draw: (stage: DanStage) => void) {
+  const media = matchMedia("(prefers-reduced-motion: reduce)");
+  const player = createDanPlayer(draw, () => media.matches);
+  preloadDanSprites();
+  let inView = false;
+  const update = () => player.setAmbientEnabled(inView && !document.hidden && !media.matches);
+  document.addEventListener("visibilitychange", update);
+  media.addEventListener("change", update);
   return {
-    animate(action: DanAction) {
-      if (action === motion.playback.interruptingAction) return play(action);
-      if (!queue.includes(action)) queue.push(action);
-      if (!active || active === "coffee" || active === "wiggle") {
-        active = undefined;
-        next();
-      }
-    },
-    preview(action: DanAction) {
-      play(action, true);
-    },
-    setFault(value: typeof fault) {
-      if (value === fault) return;
-      fault = value;
-      active = undefined;
-      next();
+    ...player,
+    setAmbientEnabled(enabled: boolean) {
+      inView = enabled;
+      update();
     },
     stop() {
-      clearTimeout(timer);
-      document.removeEventListener("visibilitychange", visibility);
-      preload.length = 0;
+      document.removeEventListener("visibilitychange", update);
+      media.removeEventListener("change", update);
+      player.stop();
     },
+  };
+}
+
+export function watchDanVisibility(view: Element, player: ReturnType<typeof startDan>) {
+  const observer = new IntersectionObserver(([entry]) => player.setAmbientEnabled(entry.isIntersecting));
+  observer.observe(view);
+  return () => {
+    observer.disconnect();
+    player.setAmbientEnabled(false);
   };
 }
