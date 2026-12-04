@@ -58,18 +58,18 @@ export const OVERVIEW_COPY = {
   points: [
     {
       num: "01",
-      title: "Driven by a Kiro custom agent",
-      body: "Describe what matters in plain English—a dedicated Kiro custom agent reads every incoming event and filters out the noise.",
+      title: "Kiro reads intent, not keywords",
+      body: "One plain-English shift rule filters agent noise—zero extra API keys.",
     },
     {
       num: "02",
-      title: "One-way 1990s desktop pager",
-      body: "Only real outages (911) and human decisions (404) buzz your desktop—one 40-character line, zero chat threads.",
+      title: "One-way pager. Zero chat.",
+      body: "Only 911 outages and 404 blockers buzz your desktop—40 chars max.",
     },
     {
       num: "03",
-      title: "ACK silences the buzz, not the task",
-      body: "Hit ACK to quiet the ring while Dead-Line Dan keeps it pinned until you handle it—using your existing login, zero extra API keys.",
+      title: "ACK silences. Dan remembers.",
+      body: "Quiet the ring in one tap; it stays pinned until you handle it.",
     },
   ],
 } as const;

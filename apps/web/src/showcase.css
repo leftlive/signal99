@@ -278,8 +278,8 @@ body:has(.sc) {
 }
 .sc-overview-inner {
   display: grid;
-  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
-  gap: clamp(28px, 4.5vw, 64px);
+  grid-template-columns: minmax(0, 0.72fr) minmax(0, 1.28fr);
+  gap: clamp(24px, 3.6vw, 56px);
   align-items: center;
 }
 .sc-overview-art {
@@ -316,10 +316,10 @@ body:has(.sc) {
 }
 .sc-overview-item {
   display: grid;
-  grid-template-columns: 36px minmax(0, 1fr);
-  gap: 0 16px;
+  grid-template-columns: 32px minmax(0, 1fr);
+  gap: 0 14px;
   align-items: baseline;
-  padding: 20px 0;
+  padding: 22px 0;
   border-bottom: 1px solid #181b20;
 }
 .sc-overview-item:last-child {
@@ -328,26 +328,25 @@ body:has(.sc) {
 }
 .sc-overview-num {
   color: var(--lime);
-  font: 700 13px/1.5 var(--font-mono);
+  font: 700 13px/1 var(--font-mono);
   letter-spacing: 0.06em;
 }
 .sc-overview-body {
   min-width: 0;
 }
 .sc-overview-heading {
-  margin: 0 0 6px;
-  color: #f3f5f8;
-  font-size: clamp(18px, 1.6vw, 21px);
-  font-weight: 660;
-  letter-spacing: -0.02em;
-  line-height: 1.25;
+  margin: 0 0 8px;
+  color: #f5f7fa;
+  font-size: clamp(26px, 2.5vw, 34px);
+  font-weight: 760;
+  letter-spacing: -0.03em;
+  line-height: 1.12;
 }
 .sc-overview-desc {
   margin: 0;
-  max-width: 56ch;
-  color: var(--ink-soft);
-  font-size: 15px;
-  line-height: 1.55;
+  color: #98a2b3;
+  font-size: clamp(14.5px, 1.04vw, 15px);
+  line-height: 1.48;
 }
 
 .pg-story {

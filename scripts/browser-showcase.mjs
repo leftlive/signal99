@@ -229,6 +229,31 @@ async function checkOverview(page, width) {
       data[(canvas.height * canvas.width - 1) * 4 + 3],
     ];
     const items = [...section.querySelectorAll('[data-testid^="overview-point-"]')].map((el) => el.innerText.trim());
+    const headings = [...section.querySelectorAll(".sc-overview-heading")].map((el) => {
+      const s = getComputedStyle(el);
+      return {
+        text: el.innerText.trim(),
+        fontSize: parseFloat(s.fontSize),
+        color: s.color,
+      };
+    });
+    const descs = [...section.querySelectorAll(".sc-overview-desc")].map((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const rects = [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
+      const lineTops = [];
+      for (const r of rects) {
+        if (!lineTops.some((t) => Math.abs(t - r.top) <= 2)) lineTops.push(r.top);
+      }
+      const s = getComputedStyle(el);
+      return {
+        text: el.innerText.trim(),
+        lines: lineTops.length,
+        fontSize: parseFloat(s.fontSize),
+        color: s.color,
+        overflow: el.scrollWidth > el.clientWidth + 1,
+      };
+    });
     return {
       bg: style.backgroundColor,
       borderTop: style.borderTopColor,
@@ -240,6 +265,8 @@ async function checkOverview(page, width) {
       sideBySide: art.right <= copy.left + 1,
       stacked: art.bottom <= copy.top + 1,
       itemCount: items.length,
+      headings,
+      descs,
       text: section.innerText,
     };
   });
@@ -250,9 +277,12 @@ async function checkOverview(page, width) {
   assert.deepEqual(metrics.cornerAlpha, [0, 0, 0, 0], "Dan canvas corners must remain transparent on pure black");
   assert.equal(metrics.itemCount, 3);
   assert.doesNotMatch(metrics.text, /\b(zero-tool|subagent|Exchange|TX-01)\b/i);
+  assert.ok(metrics.headings.every((h) => h.color === "rgb(245, 247, 250)" && h.fontSize >= 25.5 && h.fontSize <= 34.5), `Unexpected heading style at ${width}: ${JSON.stringify(metrics.headings)}`);
+  assert.ok(metrics.descs.every((d) => d.color === "rgb(152, 162, 179)" && d.fontSize >= 14.4 && d.fontSize <= 15.1 && !d.overflow), `Unexpected desc style at ${width}: ${JSON.stringify(metrics.descs)}`);
   if (width > 760) {
     assert.equal(metrics.sideBySide, true, `Overview should be side-by-side at ${width}`);
     assert.ok(metrics.danWidth >= 280 && metrics.danWidth <= 340, `Desktop Dan width out of range: ${metrics.danWidth}`);
+    assert.ok(metrics.descs.every((d) => d.lines === 1), `Desktop overview subtitles must stay on 1 line at ${width}: ${JSON.stringify(metrics.descs)}`);
   } else {
     assert.equal(metrics.stacked, true, `Overview should stack vertically at ${width}`);
     assert.ok(metrics.danWidth >= 200 && metrics.danWidth <= 320, `Mobile Dan width out of range: ${metrics.danWidth}`);

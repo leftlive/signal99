@@ -176,6 +176,16 @@ describe("showcaseModel compliance, redlines & completeness", () => {
 
     const overviewText = JSON.stringify(OVERVIEW_COPY);
     expect(OVERVIEW_COPY.points.map((p) => p.num)).toEqual(["01", "02", "03"]);
+    expect(OVERVIEW_COPY.points.map((p) => p.title)).toEqual([
+      "Kiro reads intent, not keywords",
+      "One-way pager. Zero chat.",
+      "ACK silences. Dan remembers.",
+    ]);
+    expect(OVERVIEW_COPY.points.map((p) => p.body)).toEqual([
+      "One plain-English shift rule filters agent noise—zero extra API keys.",
+      "Only 911 outages and 404 blockers buzz your desktop—40 chars max.",
+      "Quiet the ring in one tap; it stays pinned until you handle it.",
+    ]);
     expect(overviewText).not.toMatch(/\b(zero-tool|subagent|Exchange|TX-01)\b/i);
   });
 
